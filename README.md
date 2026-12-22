@@ -2,6 +2,13 @@
 
 Agen AI untuk menekan sisa kain di konveksi kecil.
 
+## Demo
+
+| Bagian | URL |
+|---|---|
+| Frontend (Vercel) | https://minimperca.vercel.app |
+| Backend API (Railway) | https://minimperca-api-production.up.railway.app ([cek `/health`](https://minimperca-api-production.up.railway.app/health)) |
+
 ## Struktur
 
 ```
