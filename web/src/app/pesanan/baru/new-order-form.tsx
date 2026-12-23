@@ -8,10 +8,10 @@ import {
   PATTERN_TEMPLATES,
   SAMPLE_MESSAGES,
   SIZES,
-  missingFields,
   mockParseOrder,
   totalQty,
   widthError,
+  withMissingFields,
   type OrderDraft,
   type PatternTemplateId,
   type Size,
@@ -55,7 +55,7 @@ export function NewOrderForm() {
     setPhase("reading");
     setTimeout(() => {
       const parsed = mockParseOrder(text);
-      setUnrecognized(missingFields(parsed).length === 5);
+      setUnrecognized(parsed.missing_fields.length === 5);
       setAskedWidth(parsed.fabric_width_cm === null);
       setDraft(parsed);
       setPhase("review");
@@ -261,19 +261,23 @@ function DraftReview({
   onChange: (d: OrderDraft) => void;
   onSubmit: () => void;
 }) {
-  const missing = missingFields(draft);
+  const missing = draft.missing_fields;
   const total = totalQty(draft.size_qty);
   const wError = widthError(draft.fabric_width_cm);
   const totalMismatch = draft.stated_total !== null && draft.stated_total !== total;
   const canSubmit = missing.length === 0 && !wError;
 
   function set<K extends keyof OrderDraft>(key: K, value: OrderDraft[K]) {
-    onChange({ ...draft, [key]: value });
+    onChange(withMissingFields({ ...draft, [key]: value }));
+  }
+
+  function setText(key: "customer_label" | "fabric_type" | "needed_by", value: string) {
+    set(key, value === "" ? null : value);
   }
 
   function setQty(size: Size, raw: string) {
     const n = Math.max(0, Math.floor(Number(raw) || 0));
-    onChange({ ...draft, size_qty: { ...draft.size_qty, [size]: n } });
+    onChange(withMissingFields({ ...draft, size_qty: { ...draft.size_qty, [size]: n } }));
   }
 
   return (
@@ -313,8 +317,9 @@ function DraftReview({
           </label>
           <input
             id="customer"
-            value={draft.customer_label}
-            onChange={(e) => set("customer_label", e.target.value)}
+            value={draft.customer_label ?? ""}
+            placeholder="Tidak disebut di pesanan"
+            onChange={(e) => setText("customer_label", e.target.value)}
             className={input}
           />
         </div>
@@ -324,8 +329,10 @@ function DraftReview({
           </label>
           <select
             id="template"
-            value={draft.template_id}
-            onChange={(e) => set("template_id", e.target.value as PatternTemplateId | "")}
+            value={draft.template_id ?? ""}
+            onChange={(e) =>
+              set("template_id", e.target.value === "" ? null : (e.target.value as PatternTemplateId))
+            }
             className={input}
           >
             <option value="">Pilih model</option>
@@ -342,8 +349,8 @@ function DraftReview({
           </label>
           <input
             id="fabric"
-            value={draft.fabric_type}
-            onChange={(e) => set("fabric_type", e.target.value)}
+            value={draft.fabric_type ?? ""}
+            onChange={(e) => setText("fabric_type", e.target.value)}
             className={input}
           />
         </div>
@@ -372,8 +379,8 @@ function DraftReview({
           <input
             id="needed-by"
             type="date"
-            value={draft.needed_by}
-            onChange={(e) => set("needed_by", e.target.value)}
+            value={draft.needed_by ?? ""}
+            onChange={(e) => setText("needed_by", e.target.value)}
             className={input}
           />
         </div>

@@ -1,4 +1,4 @@
-// Sementara, sampai kontrak OrderDraft (parse_order) dari tim agen tersedia.
+// Mengikuti api/app/schemas/order.py (OrderDraft).
 
 export const SIZES = ["S", "M", "L", "XL", "XXL"] as const;
 export type Size = (typeof SIZES)[number];
@@ -13,22 +13,23 @@ export type PatternTemplateId = (typeof PATTERN_TEMPLATES)[number]["id"];
 export const FABRIC_WIDTH_MIN_CM = 50;
 export const FABRIC_WIDTH_MAX_CM = 320;
 
-export type OrderDraft = {
-  customer_label: string;
-  template_id: PatternTemplateId | "";
-  fabric_type: string;
-  fabric_width_cm: number | null;
-  needed_by: string;
-  size_qty: Record<Size, number>;
-  stated_total: number | null; // usulan, belum ada di SRS
-};
-
 export type RequiredField =
   | "template_id"
   | "fabric_type"
   | "fabric_width_cm"
   | "needed_by"
   | "size_qty";
+
+export type OrderDraft = {
+  customer_label: string | null;
+  template_id: PatternTemplateId | null;
+  fabric_type: string | null;
+  fabric_width_cm: number | null;
+  needed_by: string | null;
+  size_qty: Record<Size, number>;
+  stated_total: number | null;
+  missing_fields: RequiredField[];
+};
 
 export const FIELD_LABELS: Record<RequiredField, string> = {
   template_id: "Model pola",
@@ -38,34 +39,34 @@ export const FIELD_LABELS: Record<RequiredField, string> = {
   size_qty: "Rincian ukuran",
 };
 
-export function emptySizeQty(): Record<Size, number> {
-  return { S: 0, M: 0, L: 0, XL: 0, XXL: 0 };
-}
-
-export function emptyDraft(): OrderDraft {
-  return {
-    customer_label: "",
-    template_id: "",
-    fabric_type: "",
-    fabric_width_cm: null,
-    needed_by: "",
-    size_qty: emptySizeQty(),
-    stated_total: null,
-  };
-}
-
 export function totalQty(sizeQty: Record<Size, number>): number {
   return SIZES.reduce((sum, s) => sum + sizeQty[s], 0);
 }
 
-export function missingFields(d: OrderDraft): RequiredField[] {
+export function missingFields(d: Omit<OrderDraft, "missing_fields">): RequiredField[] {
   const missing: RequiredField[] = [];
   if (!d.template_id) missing.push("template_id");
-  if (!d.fabric_type.trim()) missing.push("fabric_type");
-  if (d.fabric_width_cm === null) missing.push("fabric_width_cm");
+  if (!d.fabric_type?.trim()) missing.push("fabric_type");
+  if (!d.fabric_width_cm) missing.push("fabric_width_cm");
   if (!d.needed_by) missing.push("needed_by");
   if (totalQty(d.size_qty) === 0) missing.push("size_qty");
   return missing;
+}
+
+export function withMissingFields(d: Omit<OrderDraft, "missing_fields">): OrderDraft {
+  return { ...d, missing_fields: missingFields(d) };
+}
+
+export function emptyDraft(): OrderDraft {
+  return withMissingFields({
+    customer_label: null,
+    template_id: null,
+    fabric_type: null,
+    fabric_width_cm: null,
+    needed_by: null,
+    size_qty: { S: 0, M: 0, L: 0, XL: 0, XXL: 0 },
+    stated_total: null,
+  });
 }
 
 export function widthError(width: number | null): string | null {
@@ -83,9 +84,9 @@ export const SAMPLE_MESSAGES = {
     "Siang kak, pesan kemeja pendek seragam 80 pcs: M 30, L 35, XL 15. Kain katun drill warna navy. Bisa jadi tanggal 20 Januari?",
 } as const;
 
-const MOCK_DRAFTS: Record<keyof typeof SAMPLE_MESSAGES, OrderDraft> = {
+const MOCK_DRAFTS: Record<keyof typeof SAMPLE_MESSAGES, Omit<OrderDraft, "missing_fields">> = {
   lengkap: {
-    customer_label: "Pelanggan WA (contoh)",
+    customer_label: null,
     template_id: "kaos",
     fabric_type: "Combed 30s",
     fabric_width_cm: 180,
@@ -94,7 +95,7 @@ const MOCK_DRAFTS: Record<keyof typeof SAMPLE_MESSAGES, OrderDraft> = {
     stated_total: 120,
   },
   tanpaLebar: {
-    customer_label: "Pelanggan WA (contoh)",
+    customer_label: null,
     template_id: "kemeja",
     fabric_type: "Katun drill navy",
     fabric_width_cm: null,
@@ -109,7 +110,7 @@ export function mockParseOrder(text: string): OrderDraft {
   for (const key of Object.keys(SAMPLE_MESSAGES) as (keyof typeof SAMPLE_MESSAGES)[]) {
     if (trimmed === SAMPLE_MESSAGES[key]) {
       const d = MOCK_DRAFTS[key];
-      return { ...d, size_qty: { ...d.size_qty } };
+      return withMissingFields({ ...d, size_qty: { ...d.size_qty } });
     }
   }
   return emptyDraft();
