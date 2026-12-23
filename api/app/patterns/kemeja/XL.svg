@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3579.5mm" height="830mm" viewBox="0 0 3579.5 830" data-style="kemeja" data-size="XL">
+  <g id="depan_kanan" data-qty="1" data-grain="90" transform="translate(40 40)">
+    <path d="M0,78 L65,78 L78.7,77 L91.4,74 L103,69.3 L113.3,62.9 L122.3,55.1 L129.8,46 L135.9,35.8 L140.3,24.6 L143.1,12.6 L144,0 L315,45 L308.3,82.2 L303.3,117.5 L300.2,150.5 L299.2,180.6 L300.6,207.4 L304.6,230.5 L311.3,249.2 L320.9,263.2 L333.8,272 L350,275 L350,750 L0,750 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="175" y1="262.5" x2="175" y2="637.5" stroke="#c00" stroke-width="2"/>
+    <text x="175" y="778" font-size="22" text-anchor="middle">depan_kanan x1</text>
+  </g>
+  <g id="depan_kiri" data-qty="1" data-grain="90" transform="translate(430 40)">
+    <path d="M350,750 L0,750 L0,275 L16.2,272 L29.1,263.2 L38.7,249.2 L45.4,230.5 L49.4,207.4 L50.8,180.6 L49.8,150.5 L46.7,117.5 L41.7,82.2 L35,45 L206,0 L206.9,12.6 L209.7,24.6 L214.1,35.8 L220.2,46 L227.7,55.1 L236.7,62.9 L247,69.3 L258.6,74 L271.3,77 L285,78 L350,78 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="175" y1="262.5" x2="175" y2="637.5" stroke="#c00" stroke-width="2"/>
+    <text x="175" y="778" font-size="22" text-anchor="middle">depan_kiri x1</text>
+  </g>
+  <g id="belakang" data-qty="1" data-grain="90" transform="translate(820 40)">
+    <path d="M530,0 L527.6,27.5 L525.9,60.5 L525.7,90.6 L527.4,117.4 L531,140.5 L536.9,159.2 L545.2,173.2 L556.2,182 L570,185 L570,660 L0,660 L0,185 L13.8,182 L24.8,173.2 L33.1,159.2 L39,140.5 L42.6,117.4 L44.3,90.6 L44.1,60.5 L42.4,27.5 L40,0 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="285" y1="231" x2="285" y2="561" stroke="#c00" stroke-width="2"/>
+    <text x="285" y="688" font-size="22" text-anchor="middle">belakang x1</text>
+  </g>
+  <g id="bahu" data-qty="2" data-grain="90" transform="translate(1430 40)">
+    <path d="M250,20 L263.7,19.7 L276.4,19 L288,17.8 L298.3,16.1 L307.3,14.1 L314.8,11.8 L320.9,9.2 L325.3,6.3 L328.1,3.2 L329,0 L500,45 L495.7,82.2 L495,90 L5,90 L4.3,82.2 L0,45 L171,0 L171.9,3.2 L174.7,6.3 L179.1,9.2 L185.2,11.8 L192.7,14.1 L201.7,16.1 L212,17.8 L223.6,19 L236.3,19.7 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="250" y1="31.5" x2="250" y2="76.5" stroke="#c00" stroke-width="2"/>
+    <text x="250" y="118" font-size="22" text-anchor="middle">bahu x2</text>
+  </g>
+  <g id="lengan" data-qty="2" data-grain="90" transform="translate(1970 40)">
+    <path d="M216.8,0 L246.5,3.2 L271.6,12 L293,24.8 L311.8,40.5 L329.2,57.5 L346.3,74.5 L364.2,90.2 L384,103 L406.7,111.8 L433.5,115 L418.5,285 L15,285 L0,115 L26.8,111.8 L49.6,103 L69.4,90.2 L87.2,74.5 L104.3,57.5 L121.7,40.5 L140.6,24.8 L162,12 L187,3.2 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="216.75" y1="99.75" x2="216.75" y2="242.25" stroke="#c00" stroke-width="2"/>
+    <text x="216.75" y="313" font-size="22" text-anchor="middle">lengan x2</text>
+  </g>
+  <g id="daun_kerah" data-qty="2" data-grain="90" transform="translate(2443.5 40)">
+    <path d="M433,0 L448,70 L224,55 L0,70 L15,0 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="224" y1="24.5" x2="224" y2="59.5" stroke="#c00" stroke-width="2"/>
+    <text x="224" y="98" font-size="22" text-anchor="middle">daun_kerah x2</text>
+  </g>
+  <g id="kaki_kerah" data-qty="2" data-grain="90" transform="translate(2931.5 40)">
+    <path d="M438,0 L448,12 L448,35 L0,35 L0,12 L10,0 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="224" y1="12.25" x2="224" y2="29.75" stroke="#c00" stroke-width="2"/>
+    <text x="224" y="63" font-size="22" text-anchor="middle">kaki_kerah x2</text>
+  </g>
+  <g id="saku" data-qty="1" data-grain="90" transform="translate(3419.5 40)">
+    <path d="M0,0 L120,0 L120,150 L60,170 L0,150 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="60" y1="59.5" x2="60" y2="144.5" stroke="#c00" stroke-width="2"/>
+    <text x="60" y="198" font-size="22" text-anchor="middle">saku x1</text>
+  </g>
+</svg>

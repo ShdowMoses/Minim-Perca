@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2122.6mm" height="835mm" viewBox="0 0 2122.6 835" data-style="kaos" data-size="XL">
+  <g id="badan_depan" data-qty="1" data-grain="90" transform="translate(40 40)">
+    <path d="M270,95 L285.8,93.8 L300.4,90.1 L313.7,84.4 L325.6,76.6 L336,67.1 L344.7,56 L351.7,43.6 L356.8,29.9 L359.9,15.4 L361,0 L510,40 L504.1,75.6 L499.7,109.3 L496.9,140.9 L496.1,169.7 L497.2,195.4 L500.6,217.4 L506.4,235.3 L514.8,248.7 L525.9,257.1 L540,260 L540,755 L0,755 L0,260 L14.1,257.1 L25.2,248.7 L33.6,235.3 L39.4,217.4 L42.8,195.4 L43.9,169.7 L43.1,140.9 L40.3,109.3 L35.9,75.6 L30,40 L179,0 L180.1,15.4 L183.2,29.9 L188.3,43.6 L195.3,56 L204,67.1 L214.4,76.6 L226.3,84.4 L239.6,90.1 L254.2,93.8 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="270" y1="264.25" x2="270" y2="641.75" stroke="#c00" stroke-width="2"/>
+    <text x="270" y="783" font-size="22" text-anchor="middle">badan_depan x1</text>
+  </g>
+  <g id="badan_belakang" data-qty="1" data-grain="90" transform="translate(620 40)">
+    <path d="M270,20 L285.8,19.7 L300.4,19 L313.7,17.8 L325.6,16.1 L336,14.1 L344.7,11.8 L351.7,9.2 L356.8,6.3 L359.9,3.2 L361,0 L510,40 L506.3,75.6 L503.5,109.3 L502,140.9 L501.8,169.7 L503.2,195.4 L506.4,217.4 L511.5,235.3 L518.6,248.7 L528.1,257.1 L540,260 L540,755 L0,755 L0,260 L11.9,257.1 L21.4,248.7 L28.5,235.3 L33.6,217.4 L36.8,195.4 L38.2,169.7 L38,140.9 L36.5,109.3 L33.7,75.6 L30,40 L179,0 L180.1,3.2 L183.2,6.3 L188.3,9.2 L195.3,11.8 L204,14.1 L214.4,16.1 L226.3,17.8 L239.6,19 L254.2,19.7 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="270" y1="264.25" x2="270" y2="641.75" stroke="#c00" stroke-width="2"/>
+    <text x="270" y="783" font-size="22" text-anchor="middle">badan_belakang x1</text>
+  </g>
+  <g id="lengan" data-qty="2" data-grain="90" transform="translate(1200 40)">
+    <path d="M207.1,0 L235.5,2.9 L259.4,10.9 L279.9,22.7 L297.9,37 L314.5,52.5 L330.8,68 L347.9,82.3 L366.8,94.1 L388.5,102.1 L414.2,105 L399.2,265 L15,265 L0,105 L25.6,102.1 L47.4,94.1 L66.3,82.3 L83.3,68 L99.7,52.5 L116.3,37 L134.3,22.7 L154.7,10.9 L178.6,2.9 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="207.1" y1="92.75" x2="207.1" y2="225.25" stroke="#c00" stroke-width="2"/>
+    <text x="207.1" y="293" font-size="22" text-anchor="middle">lengan x2</text>
+  </g>
+  <g id="rib_leher" data-qty="1" data-grain="90" transform="translate(1654.2 40)">
+    <path d="M0,0 L428.4,0 L428.4,50 L0,50 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="214.2" y1="17.5" x2="214.2" y2="42.5" stroke="#c00" stroke-width="2"/>
+    <text x="214.2" y="78" font-size="22" text-anchor="middle">rib_leher x1</text>
+  </g>
+</svg>

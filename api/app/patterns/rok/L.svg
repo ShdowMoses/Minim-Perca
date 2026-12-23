@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2130mm" height="705mm" viewBox="0 0 2130 705" data-style="rok" data-size="L">
+  <g id="depan" data-qty="1" data-grain="90" transform="translate(40 40)">
+    <path d="M260,10 L480,0 L487.9,21 L494.9,41.9 L501,62.7 L506.2,83.4 L510.5,103.8 L514,123.8 L516.7,143.6 L518.5,162.9 L519.6,181.7 L520,200 L510,625 L10,625 L0,200 L0.4,181.7 L1.5,162.9 L3.3,143.6 L6,123.8 L9.5,103.8 L13.8,83.4 L19,62.7 L25.1,41.9 L32.1,21 L40,0 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="260" y1="218.75" x2="260" y2="531.25" stroke="#c00" stroke-width="2"/>
+    <text x="260" y="653" font-size="22" text-anchor="middle">depan x1</text>
+  </g>
+  <g id="belakang_kanan" data-qty="1" data-grain="90" transform="translate(600 40)">
+    <path d="M40,10 L260,0 L267.9,21 L274.9,41.9 L281,62.7 L286.2,83.4 L290.5,103.8 L294,123.8 L296.7,143.6 L298.5,162.9 L299.6,181.7 L300,200 L290,625 L0,625 L0,445 L40,445 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="150" y1="218.75" x2="150" y2="531.25" stroke="#c00" stroke-width="2"/>
+    <text x="150" y="653" font-size="22" text-anchor="middle">belakang_kanan x1</text>
+  </g>
+  <g id="belakang_kiri" data-qty="1" data-grain="90" transform="translate(940 40)">
+    <path d="M260,445 L300,445 L300,625 L10,625 L0,200 L0.4,181.7 L1.5,162.9 L3.3,143.6 L6,123.8 L9.5,103.8 L13.8,83.4 L19,62.7 L25.1,41.9 L32.1,21 L40,0 L260,10 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="150" y1="218.75" x2="150" y2="531.25" stroke="#c00" stroke-width="2"/>
+    <text x="150" y="653" font-size="22" text-anchor="middle">belakang_kiri x1</text>
+  </g>
+  <g id="ban_pinggang" data-qty="1" data-grain="90" transform="translate(1280 40)">
+    <path d="M0,0 L810,0 L810,80 L0,80 Z" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="405" y1="28" x2="405" y2="68" stroke="#c00" stroke-width="2"/>
+    <text x="405" y="108" font-size="22" text-anchor="middle">ban_pinggang x1</text>
+  </g>
+</svg>
