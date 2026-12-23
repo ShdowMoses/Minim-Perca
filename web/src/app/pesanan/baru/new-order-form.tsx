@@ -1,0 +1,439 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  FABRIC_WIDTH_MAX_CM,
+  FABRIC_WIDTH_MIN_CM,
+  FIELD_LABELS,
+  PATTERN_TEMPLATES,
+  SAMPLE_MESSAGES,
+  SIZES,
+  missingFields,
+  mockParseOrder,
+  totalQty,
+  widthError,
+  type OrderDraft,
+  type PatternTemplateId,
+  type Size,
+} from "@/lib/order-draft";
+
+type Phase = "input" | "reading" | "review" | "submitted";
+
+const DEFAULT_INSTRUCTION = "Siapkan produksi pesanan ini";
+const WIDTH_OPTIONS = [150, 160, 180];
+
+const card = "rounded-lg border border-neutral-200 bg-white p-4";
+const label = "block text-xs font-medium text-neutral-600";
+const input =
+  "mt-1 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none disabled:bg-neutral-50 disabled:text-neutral-500";
+
+export function NewOrderForm() {
+  const [phase, setPhase] = useState<Phase>("input");
+  const [text, setText] = useState("");
+  const [instruction, setInstruction] = useState(DEFAULT_INSTRUCTION);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [draft, setDraft] = useState<OrderDraft | null>(null);
+  const [unrecognized, setUnrecognized] = useState(false);
+  const [askedWidth, setAskedWidth] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+    };
+  }, [photoUrl]);
+
+  const locked = phase !== "input";
+  const canSend = (text.trim() !== "" || photo !== null) && instruction.trim() !== "";
+
+  function pickPhoto(file: File | null) {
+    setPhoto(file);
+    setPhotoUrl(file ? URL.createObjectURL(file) : null);
+  }
+
+  function send() {
+    setPhase("reading");
+    setTimeout(() => {
+      const parsed = mockParseOrder(text);
+      setUnrecognized(missingFields(parsed).length === 5);
+      setAskedWidth(parsed.fabric_width_cm === null);
+      setDraft(parsed);
+      setPhase("review");
+    }, 900);
+  }
+
+  function reset() {
+    setPhase("input");
+    setDraft(null);
+    setUnrecognized(false);
+  }
+
+  function startOver() {
+    reset();
+    setText("");
+    setInstruction(DEFAULT_INSTRUCTION);
+    pickPhoto(null);
+  }
+
+  return (
+    <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
+      <div className="space-y-4">
+        <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          Mode tiruan: belum tersambung ke agen. Hasil baca memakai data contoh sintetis.
+        </p>
+
+        <section className={card}>
+          <h2 className="text-sm font-medium">Foto nota atau screenshot WhatsApp</h2>
+          <label
+            className={`mt-3 flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-neutral-400 bg-neutral-50 px-4 py-4 text-center ${locked ? "pointer-events-none opacity-60" : "hover:bg-neutral-100"}`}
+          >
+            <input
+              type="file"
+              accept="image/jpeg,image/png"
+              className="sr-only"
+              disabled={locked}
+              onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)}
+            />
+            {photo ? (
+              <span className="text-sm">{photo.name}</span>
+            ) : (
+              <>
+                <span className="text-sm font-medium">Klik untuk memilih foto</span>
+                <span className="mt-1 text-xs text-neutral-500">JPG atau PNG</span>
+              </>
+            )}
+          </label>
+          {photoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={photoUrl} alt="Pratinjau nota" className="mt-3 max-h-48 rounded-md border" />
+          )}
+        </section>
+
+        <section className={card}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium">Pesan pelanggan</h2>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => setText(SAMPLE_MESSAGES.lengkap)}
+                className="rounded-full border border-neutral-300 px-3 py-1 text-xs hover:bg-neutral-100 disabled:opacity-50"
+              >
+                Contoh lengkap
+              </button>
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => setText(SAMPLE_MESSAGES.tanpaLebar)}
+                className="rounded-full border border-neutral-300 px-3 py-1 text-xs hover:bg-neutral-100 disabled:opacity-50"
+              >
+                Contoh tanpa lebar kain
+              </button>
+            </div>
+          </div>
+          <textarea
+            aria-label="Pesan pelanggan"
+            value={text}
+            disabled={locked}
+            onChange={(e) => setText(e.target.value)}
+            rows={4}
+            placeholder="Tempel pesan WhatsApp dari pelanggan di sini"
+            className={input}
+          />
+        </section>
+
+        <section className={card}>
+          <label className={label} htmlFor="instruction">
+            Instruksi untuk agen
+          </label>
+          <input
+            id="instruction"
+            value={instruction}
+            disabled={locked}
+            onChange={(e) => setInstruction(e.target.value)}
+            className={input}
+          />
+          <div className="mt-4 flex justify-end">
+            {phase === "input" ? (
+              <button
+                type="button"
+                onClick={send}
+                disabled={!canSend}
+                className="w-full rounded-md bg-neutral-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:bg-neutral-300 sm:w-auto"
+              >
+                Kirim ke agen
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={reset}
+                disabled={phase === "reading"}
+                className="w-full rounded-md border border-neutral-300 px-4 py-2.5 text-sm hover:bg-neutral-100 disabled:opacity-50 sm:w-auto"
+              >
+                Ubah pesanan
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <aside className="space-y-4">
+        {phase === "input" && (
+          <div className={`${card} text-sm text-neutral-500`}>
+            Hasil baca agen akan muncul di sini setelah pesanan dikirim.
+          </div>
+        )}
+        {phase === "reading" && <AgentSteps reading />}
+        {phase === "review" && draft && (
+          <>
+            <AgentSteps asked={askedWidth} answered={draft.fabric_width_cm !== null} />
+            <DraftReview
+              draft={draft}
+              unrecognized={unrecognized}
+              onChange={setDraft}
+              onSubmit={() => setPhase("submitted")}
+            />
+          </>
+        )}
+        {phase === "submitted" && (
+          <div className={card}>
+            <h2 className="text-sm font-medium">Draf pesanan dikirim ke agen (tiruan)</h2>
+            <p className="mt-2 text-sm text-neutral-600">
+              Langkah berikutnya: agen mengambil pola (<code>get_pattern_set</code>) lalu menyusun
+              rencana hamparan (<code>plan_lays</code>).
+            </p>
+            <button
+              type="button"
+              onClick={startOver}
+              className="mt-4 rounded-md border border-neutral-300 px-4 py-2 text-sm hover:bg-neutral-100"
+            >
+              Buat pesanan baru
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function AgentSteps({ reading = false, asked = false, answered = false }) {
+  const steps = [
+    { tool: "parse_order", text: "Membaca pesanan", status: reading ? "jalan" : "selesai" },
+    ...(!reading && asked
+      ? [
+          {
+            tool: "ask_user",
+            text: "Menanyakan lebar kain",
+            status: answered ? "selesai" : "menunggu",
+          },
+        ]
+      : []),
+  ];
+  return (
+    <div className={card}>
+      <h2 className="text-xs font-medium uppercase tracking-wide text-neutral-500">Langkah agen</h2>
+      <ol className="mt-2 space-y-1.5 text-sm">
+        {steps.map((s) => (
+          <li key={s.tool} className="flex items-center justify-between gap-2">
+            <span>
+              {s.text} <code className="text-xs text-neutral-500">{s.tool}</code>
+            </span>
+            <span
+              className={`rounded px-2 py-0.5 text-xs ${s.status === "selesai" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-700"}`}
+            >
+              {s.status}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function DraftReview({
+  draft,
+  unrecognized,
+  onChange,
+  onSubmit,
+}: {
+  draft: OrderDraft;
+  unrecognized: boolean;
+  onChange: (d: OrderDraft) => void;
+  onSubmit: () => void;
+}) {
+  const missing = missingFields(draft);
+  const total = totalQty(draft.size_qty);
+  const wError = widthError(draft.fabric_width_cm);
+  const totalMismatch = draft.stated_total !== null && draft.stated_total !== total;
+  const canSubmit = missing.length === 0 && !wError;
+
+  function set<K extends keyof OrderDraft>(key: K, value: OrderDraft[K]) {
+    onChange({ ...draft, [key]: value });
+  }
+
+  function setQty(size: Size, raw: string) {
+    const n = Math.max(0, Math.floor(Number(raw) || 0));
+    onChange({ ...draft, size_qty: { ...draft.size_qty, [size]: n } });
+  }
+
+  return (
+    <section className={card}>
+      <h2 className="text-sm font-medium">Hasil baca agen</h2>
+      <p className="mt-0.5 text-xs text-neutral-500">Periksa dan koreksi sebelum agen melanjutkan.</p>
+
+      {unrecognized && (
+        <p className="mt-3 rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+          Pesanan ini belum bisa dibaca di mode tiruan. Isi datanya langsung di bawah.
+        </p>
+      )}
+
+      {draft.fabric_width_cm === null && (
+        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3">
+          <p className="text-sm font-medium text-amber-900">Agen bertanya: lebar kainnya berapa cm?</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {WIDTH_OPTIONS.map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => set("fabric_width_cm", w)}
+                className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-sm hover:bg-amber-100"
+              >
+                {w} cm
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-amber-800">Atau isi angka lain di kolom Lebar kain.</p>
+        </div>
+      )}
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <label className={label} htmlFor="customer">
+            Pelanggan
+          </label>
+          <input
+            id="customer"
+            value={draft.customer_label}
+            onChange={(e) => set("customer_label", e.target.value)}
+            className={input}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className={label} htmlFor="template">
+            Model pola
+          </label>
+          <select
+            id="template"
+            value={draft.template_id}
+            onChange={(e) => set("template_id", e.target.value as PatternTemplateId | "")}
+            className={input}
+          >
+            <option value="">Pilih model</option>
+            {PATTERN_TEMPLATES.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className={label} htmlFor="fabric">
+            Jenis kain
+          </label>
+          <input
+            id="fabric"
+            value={draft.fabric_type}
+            onChange={(e) => set("fabric_type", e.target.value)}
+            className={input}
+          />
+        </div>
+        <div>
+          <label className={label} htmlFor="width">
+            Lebar kain (cm)
+          </label>
+          <input
+            id="width"
+            type="number"
+            inputMode="numeric"
+            min={FABRIC_WIDTH_MIN_CM}
+            max={FABRIC_WIDTH_MAX_CM}
+            value={draft.fabric_width_cm ?? ""}
+            onChange={(e) =>
+              set("fabric_width_cm", e.target.value === "" ? null : Number(e.target.value))
+            }
+            className={input}
+          />
+          {wError && <p className="mt-1 text-xs text-red-600">{wError}</p>}
+        </div>
+        <div className="sm:col-span-2">
+          <label className={label} htmlFor="needed-by">
+            Tenggat
+          </label>
+          <input
+            id="needed-by"
+            type="date"
+            value={draft.needed_by}
+            onChange={(e) => set("needed_by", e.target.value)}
+            className={input}
+          />
+        </div>
+      </div>
+
+      <table className="mt-4 w-full overflow-hidden rounded-md border border-neutral-200 text-sm">
+        <thead className="bg-neutral-50 text-xs text-neutral-600">
+          <tr>
+            <th className="px-3 py-2 text-left font-medium">Ukuran</th>
+            <th className="px-3 py-2 text-right font-medium">Jumlah</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SIZES.map((s) => (
+            <tr key={s} className="border-t border-neutral-100">
+              <td className="px-3 py-1.5">{s}</td>
+              <td className="px-3 py-1.5 text-right">
+                <input
+                  aria-label={`Jumlah ukuran ${s}`}
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={draft.size_qty[s]}
+                  onChange={(e) => setQty(s, e.target.value)}
+                  className="w-20 rounded border border-neutral-300 px-2 py-1 text-right"
+                />
+              </td>
+            </tr>
+          ))}
+          <tr className="border-t border-neutral-200 font-semibold">
+            <td className="px-3 py-2">Total</td>
+            <td className="px-3 py-2 text-right">{total}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      {totalMismatch && (
+        <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
+          <p className="font-medium">Perlu dicek</p>
+          <p className="mt-1">
+            Total di pesanan {draft.stated_total}, hasil hitung rincian ukuran {total}. Pastikan
+            jumlahnya benar sebelum lanjut.
+          </p>
+        </div>
+      )}
+
+      {missing.length > 0 && (
+        <p className="mt-3 text-xs text-red-600">
+          Masih kosong: {missing.map((f) => FIELD_LABELS[f]).join(", ")}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={onSubmit}
+        disabled={!canSubmit}
+        className="mt-4 w-full rounded-md bg-neutral-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:bg-neutral-300"
+      >
+        Lanjutkan perencanaan
+      </button>
+    </section>
+  );
+}
