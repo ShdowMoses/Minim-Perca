@@ -14,7 +14,7 @@ Agen AI untuk menekan sisa kain di konveksi kecil.
 ```
 web/     Frontend Next.js
 api/     Backend FastAPI
-worker/  Worker nesting (menyusul)
+worker/  Worker nesting (Sparrow dan validator; Celery menyusul)
 ```
 
 ## Menjalankan lokal
@@ -38,4 +38,13 @@ pip install -r requirements-dev.txt
 cp .env.example .env
 uvicorn app.main:app --reload    # http://localhost:8000/health
 pytest
+```
+
+**Worker nesting**
+
+```bash
+docker build --target test -t minim-perca-worker-test worker
+docker run --rm minim-perca-worker-test                   # pytest
+docker build -t minim-perca-sparrow:0.3.0 worker
+python worker/tests/sparrow_smoke.py
 ```
