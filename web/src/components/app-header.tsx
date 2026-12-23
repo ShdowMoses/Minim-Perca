@@ -4,7 +4,7 @@ import { NavActive } from "./nav-active";
 
 const NAV_ITEMS = [
   { href: "/pesanan/baru", label: "Pesanan baru", ready: true },
-  { href: "/rencana", label: "Rencana produksi", ready: false },
+  { href: "/rencana", label: "Rencana produksi", ready: true },
   { href: "/pembelian", label: "Pembelian", ready: false },
   { href: "/perca", label: "Papan Perca", ready: false },
   { href: "/dashboard", label: "Dashboard", ready: false },
