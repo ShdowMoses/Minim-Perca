@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { MarkerViewer } from "@/components/marker-viewer";
 import { PatternPreview } from "@/components/pattern-preview";
+import { mockGetNestingResult } from "@/lib/marker";
 import { SIZES } from "@/lib/order-draft";
 import { mockGetPatternSet } from "@/lib/pattern-set";
 import {
@@ -157,7 +159,7 @@ export function PlanReview() {
   }
 
   return (
-    <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+    <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
       <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-800 lg:col-span-2">
         Mode tiruan: belum tersambung ke agen. {plan.order_label} memakai data contoh sintetis.
       </p>
@@ -182,7 +184,7 @@ export function PlanReview() {
         <OrderSummary />
         <ComparisonCard option={current} />
         <PatternPreview set={patternSet} sizeQty={plan.size_qty} />
-        <LaysCard option={current} />
+        <LaysCard key={currentId} option={current} />
         <AgentSteps steps={steps} />
       </div>
     </div>
@@ -297,11 +299,13 @@ function Stat({ value, label, worse }: { value: string; label: string; worse: bo
 }
 
 function LaysCard({ option }: { option: PlanOption }) {
+  const [index, setIndex] = useState(0);
+  const result = mockGetNestingResult(option.lays[index].marker.marker_id);
   return (
     <section className={card}>
       <h2 className="text-sm font-medium">Rencana hamparan (opsi {option.id})</h2>
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[300px] text-sm">
+        <table className="w-full text-sm">
           <thead className="text-xs text-neutral-600">
             <tr className="border-b border-neutral-200">
               <th className="py-2 pr-2 text-left font-medium">Hamparan</th>
@@ -327,9 +331,26 @@ function LaysCard({ option }: { option: PlanOption }) {
           </tbody>
         </table>
       </div>
-      <p className="mt-3 rounded-md border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
-        Gambar marker menyusul setelah format hasil nesting siap.
-      </p>
+
+      <h3 className="mt-5 text-sm font-medium">Gambar marker</h3>
+      <div role="group" aria-label="Pilih hamparan" className="mt-2 mb-3 flex flex-wrap gap-2">
+        {option.lays.map((lay, i) => (
+          <button
+            key={lay.marker.marker_id}
+            type="button"
+            aria-pressed={i === index}
+            onClick={() => setIndex(i)}
+            className={`rounded-full border px-3 py-1 text-xs ${i === index ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 hover:bg-neutral-100"}`}
+          >
+            Hamparan {i + 1} · {num(lay.marker.length_mm / 1000, 2)} m
+          </button>
+        ))}
+      </div>
+      {result ? (
+        <MarkerViewer result={result} fabricWidthCm={plan.fabric_width_cm} />
+      ) : (
+        <p className="text-xs text-neutral-500">Gambar marker belum tersedia.</p>
+      )}
     </section>
   );
 }
