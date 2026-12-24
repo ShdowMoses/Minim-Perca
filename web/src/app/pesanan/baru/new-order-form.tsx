@@ -8,10 +8,13 @@ import {
   PATTERN_TEMPLATES,
   SAMPLE_MESSAGES,
   SIZES,
-  missingFields,
+  deadlineError,
   mockParseOrder,
+  todayWib,
+  totalError,
   totalQty,
   widthError,
+  withMissingFields,
   type OrderDraft,
   type PatternTemplateId,
   type Size,
@@ -55,7 +58,7 @@ export function NewOrderForm() {
     setPhase("reading");
     setTimeout(() => {
       const parsed = mockParseOrder(text);
-      setUnrecognized(missingFields(parsed).length === 5);
+      setUnrecognized(parsed.missing_fields.length === 5);
       setAskedWidth(parsed.fabric_width_cm === null);
       setDraft(parsed);
       setPhase("review");
@@ -174,6 +177,11 @@ export function NewOrderForm() {
               </button>
             )}
           </div>
+          {phase === "review" && (
+            <p className="mt-2 text-xs text-neutral-500 sm:text-right">
+              &quot;Ubah pesanan&quot; akan menghapus koreksi yang sudah kamu isi di hasil baca.
+            </p>
+          )}
         </section>
       </div>
 
@@ -261,19 +269,25 @@ function DraftReview({
   onChange: (d: OrderDraft) => void;
   onSubmit: () => void;
 }) {
-  const missing = missingFields(draft);
+  const missing = draft.missing_fields;
   const total = totalQty(draft.size_qty);
   const wError = widthError(draft.fabric_width_cm);
   const totalMismatch = draft.stated_total !== null && draft.stated_total !== total;
-  const canSubmit = missing.length === 0 && !wError;
+  const dError = deadlineError(draft.needed_by);
+  const tError = totalError(total);
+  const canSubmit = missing.length === 0 && !wError && !dError && !tError;
 
   function set<K extends keyof OrderDraft>(key: K, value: OrderDraft[K]) {
-    onChange({ ...draft, [key]: value });
+    onChange(withMissingFields({ ...draft, [key]: value }));
+  }
+
+  function setText(key: "customer_label" | "fabric_type" | "needed_by", value: string) {
+    set(key, value === "" ? null : value);
   }
 
   function setQty(size: Size, raw: string) {
     const n = Math.max(0, Math.floor(Number(raw) || 0));
-    onChange({ ...draft, size_qty: { ...draft.size_qty, [size]: n } });
+    onChange(withMissingFields({ ...draft, size_qty: { ...draft.size_qty, [size]: n } }));
   }
 
   return (
@@ -313,8 +327,9 @@ function DraftReview({
           </label>
           <input
             id="customer"
-            value={draft.customer_label}
-            onChange={(e) => set("customer_label", e.target.value)}
+            value={draft.customer_label ?? ""}
+            placeholder="Tidak disebut di pesanan"
+            onChange={(e) => setText("customer_label", e.target.value)}
             className={input}
           />
         </div>
@@ -324,8 +339,10 @@ function DraftReview({
           </label>
           <select
             id="template"
-            value={draft.template_id}
-            onChange={(e) => set("template_id", e.target.value as PatternTemplateId | "")}
+            value={draft.template_id ?? ""}
+            onChange={(e) =>
+              set("template_id", e.target.value === "" ? null : (e.target.value as PatternTemplateId))
+            }
             className={input}
           >
             <option value="">Pilih model</option>
@@ -342,8 +359,8 @@ function DraftReview({
           </label>
           <input
             id="fabric"
-            value={draft.fabric_type}
-            onChange={(e) => set("fabric_type", e.target.value)}
+            value={draft.fabric_type ?? ""}
+            onChange={(e) => setText("fabric_type", e.target.value)}
             className={input}
           />
         </div>
@@ -372,10 +389,12 @@ function DraftReview({
           <input
             id="needed-by"
             type="date"
-            value={draft.needed_by}
-            onChange={(e) => set("needed_by", e.target.value)}
+            min={todayWib()}
+            value={draft.needed_by ?? ""}
+            onChange={(e) => setText("needed_by", e.target.value)}
             className={input}
           />
+          {dError && <p className="mt-1 text-xs text-red-600">{dError}</p>}
         </div>
       </div>
 
@@ -396,7 +415,7 @@ function DraftReview({
                   type="number"
                   inputMode="numeric"
                   min={0}
-                  value={draft.size_qty[s]}
+                  value={String(draft.size_qty[s])}
                   onChange={(e) => setQty(s, e.target.value)}
                   className="w-20 rounded border border-neutral-300 px-2 py-1 text-right"
                 />
@@ -409,6 +428,16 @@ function DraftReview({
           </tr>
         </tbody>
       </table>
+
+      {tError && <p className="mt-2 text-xs text-red-600">{tError}</p>}
+
+      {draft.warnings.length > 0 && (
+        <ul className="mt-3 space-y-1 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
+          {draft.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
 
       {totalMismatch && (
         <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
