@@ -1,7 +1,7 @@
 from datetime import date
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class PatternTemplateId(StrEnum):
@@ -24,6 +24,8 @@ class SizeQty(BaseModel):
 class OrderDraft(BaseModel):
     """Hasil parse_order. Nilai yang tidak tertulis di pesanan = null, jangan ditebak."""
 
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     customer_label: str | None = None
     template_id: PatternTemplateId | None = None
     fabric_type: str | None = None
@@ -34,6 +36,10 @@ class OrderDraft(BaseModel):
         default=None,
         ge=0,
         description="Total yang TERTULIS di pesanan. Jangan dihitung dari rincian ukuran.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Isi pesanan yang tidak bisa dicatat, misalnya ukuran 3XL. Tampilkan ke pemilik.",
     )
 
     @computed_field
