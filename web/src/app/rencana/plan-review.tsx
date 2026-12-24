@@ -2,25 +2,34 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { PatternPreview } from "@/components/pattern-preview";
 import { SIZES } from "@/lib/order-draft";
+import { mockGetPatternSet } from "@/lib/pattern-set";
 import {
-  MOCK_APPROVALS,
   MOCK_PLAN,
   REJECT_REASONS,
+  answersRejection,
   num,
   pieces,
   rupiah,
-  savings,
-  type ApprovalRequest,
+  type ApprovalStatus,
+  type FabricCost,
   type PlanOption,
+  type RejectCode,
+  type Rejection,
 } from "@/lib/production-plan";
 
 type Mode = "idle" | "rejecting" | "options" | "replanning";
 type StepStatus = "selesai" | "jalan" | "menunggu" | "disetujui" | "ditolak" | "diganti";
 type Step = { tool: string; text: string; status: StepStatus };
+type Notice = { tone: "info" | "warning"; text: string };
 
 const card = "rounded-lg border border-neutral-200 bg-white p-4";
 const plan = MOCK_PLAN;
+const patternSet = mockGetPatternSet(
+  plan.template_id,
+  SIZES.filter((s) => plan.size_qty[s] > 0),
+);
 const REPLAN_MS = 1200;
 
 const INITIAL_STEPS: Step[] = [
@@ -28,21 +37,28 @@ const INITIAL_STEPS: Step[] = [
   { tool: "get_pattern_set", text: "Mengambil pola", status: "selesai" },
   { tool: "plan_lays", text: "Menyusun rencana hamparan", status: "selesai" },
   { tool: "run_nesting", text: "Menyusun marker", status: "selesai" },
+  { tool: "estimate_manual_baseline", text: "Menghitung kain cara manual", status: "selesai" },
+  { tool: "calc_fabric_cost", text: "Menghitung kain dan biaya", status: "selesai" },
   { tool: "request_approval", text: "Minta persetujuan G1 (opsi A)", status: "menunggu" },
 ];
 
+const approvalStep = (id: string): Step => ({
+  tool: "request_approval",
+  text: `Minta persetujuan G1 (opsi ${id})`,
+  status: "menunggu",
+});
+
 export function PlanReview() {
+  const [options, setOptions] = useState(plan.options);
   const [currentId, setCurrentId] = useState(plan.options[0].id);
-  const [approvals, setApprovals] = useState<Record<string, ApprovalRequest>>(MOCK_APPROVALS);
+  const [statuses, setStatuses] = useState<Record<string, ApprovalStatus>>({});
+  const [rejections, setRejections] = useState<Rejection[]>([]);
   const [mode, setMode] = useState<Mode>("idle");
-  const [replanReason, setReplanReason] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [steps, setSteps] = useState<Step[]>(INITIAL_STEPS);
 
-  const current = plan.options.find((o) => o.id === currentId)!;
-  const approval = approvals[currentId];
-  const remaining = plan.options.filter(
-    (o) => o.id !== currentId && approvals[o.id].status !== "rejected",
-  );
+  const current = options.find((o) => o.id === currentId)!;
+  const remaining = options.filter((o) => o.id !== currentId && statuses[o.id] !== "rejected");
 
   function closePendingRequest(status: StepStatus) {
     setSteps((prev) =>
@@ -52,59 +68,92 @@ export function PlanReview() {
     );
   }
 
-  function setStatus(id: string, status: ApprovalRequest["status"]) {
-    setApprovals((prev) => ({ ...prev, [id]: { ...prev[id], status } }));
+  function addSteps(...added: Step[]) {
+    setSteps((prev) => [...prev, ...added]);
   }
 
   function approve() {
-    setStatus(currentId, "approved");
+    setStatuses((prev) => ({ ...prev, [currentId]: "approved" }));
     closePendingRequest("disetujui");
-    setSteps((prev) => [
-      ...prev,
-      { tool: "lock_marker", text: `Mengunci marker ${current.marker_id}`, status: "selesai" },
-    ]);
+    addSteps({
+      tool: "lock_marker",
+      text: `Mengunci ${current.lays.length} marker opsi ${currentId}`,
+      status: "selesai",
+    });
     setMode("idle");
   }
 
   function choose(id: string) {
     closePendingRequest("diganti");
-    setSteps((prev) => [
-      ...prev,
-      { tool: "request_approval", text: `Minta persetujuan G1 (opsi ${id})`, status: "menunggu" },
-    ]);
+    addSteps(approvalStep(id));
     setCurrentId(id);
-    setReplanReason(null);
+    setNotice(null);
     setMode("idle");
   }
 
   function reject(reason: string) {
-    setStatus(currentId, "rejected");
+    const code = REJECT_REASONS.find((r) => r.label === reason)?.code;
+    setStatuses((prev) => ({ ...prev, [currentId]: "rejected" }));
     closePendingRequest("ditolak");
-    const next = remaining[0];
-    if (!next) {
+
+    if (!code) {
+      setNotice({
+        tone: "warning",
+        text: `Alasanmu: "${reason}". Mode tiruan belum bisa menyusun ulang dari alasan yang ditulis sendiri.`,
+      });
       setMode("idle");
       return;
     }
+
+    const all = [...rejections, { code, option: current }];
+    setRejections(all);
     setMode("replanning");
-    setSteps((prev) => [
-      ...prev,
-      { tool: "plan_lays", text: "Menyusun ulang rencana hamparan", status: "jalan" },
-    ]);
-    setTimeout(() => {
+    addSteps({ tool: "plan_lays", text: "Mencari rencana sesuai alasan", status: "jalan" });
+    setTimeout(() => finishReplan(code, reason, all), REPLAN_MS);
+  }
+
+  function finishReplan(code: RejectCode, reason: string, all: Rejection[]) {
+    const fits = (o: Rejection["option"]) => all.every((r) => answersRejection(o, r));
+    const replan = plan.replans[code];
+    const isNew =
+      replan &&
+      !options.some((o) => o.approval.approval_id === replan.option.approval.approval_id) &&
+      fits(replan.option);
+    const existing = remaining.find(fits);
+
+    if (isNew) {
+      const id = String.fromCharCode(65 + options.length);
+      setOptions([...options, { ...replan.option, id }]);
       setSteps((prev) => [
         ...prev.slice(0, -1),
-        { tool: "plan_lays", text: "Menyusun ulang rencana hamparan", status: "selesai" },
-        { tool: "run_nesting", text: "Menyusun marker baru", status: "selesai" },
-        {
-          tool: "request_approval",
-          text: `Minta persetujuan G1 (opsi ${next.id})`,
-          status: "menunggu",
-        },
+        ...replan.steps.map((s) => ({ ...s, status: "selesai" as const })),
+        { tool: "calc_fabric_cost", text: "Menghitung kain dan biaya", status: "selesai" },
+        approvalStep(id),
       ]);
-      setCurrentId(next.id);
-      setReplanReason(reason);
-      setMode("idle");
-    }, REPLAN_MS);
+      setCurrentId(id);
+      setNotice({ tone: "info", text: `Disusun ulang karena: ${reason}` });
+    } else if (existing) {
+      setSteps((prev) => [
+        ...prev.slice(0, -1),
+        { ...prev[prev.length - 1], status: "selesai" },
+        approvalStep(existing.id),
+      ]);
+      setCurrentId(existing.id);
+      setNotice({
+        tone: "info",
+        text: `Opsi ${existing.id} sudah ada sebelumnya dan sesuai alasanmu: ${reason}`,
+      });
+    } else {
+      setSteps((prev) => [
+        ...prev.slice(0, -1),
+        { tool: "plan_lays", text: "Tidak ada rencana yang sesuai alasan", status: "selesai" },
+      ]);
+      setNotice({
+        tone: "warning",
+        text: `Agen tidak menemukan rencana yang sesuai alasanmu: ${reason}`,
+      });
+    }
+    setMode("idle");
   }
 
   return (
@@ -117,9 +166,9 @@ export function PlanReview() {
         <div className="lg:sticky lg:top-4">
           <ApprovalCard
             option={current}
-            approval={approval}
+            status={statuses[currentId] ?? "pending"}
             mode={mode}
-            replanReason={replanReason}
+            notice={notice}
             remaining={remaining}
             onApprove={approve}
             onReject={reject}
@@ -132,6 +181,7 @@ export function PlanReview() {
       <div className="space-y-4 lg:order-1">
         <OrderSummary />
         <ComparisonCard option={current} />
+        <PatternPreview set={patternSet} sizeQty={plan.size_qty} />
         <LaysCard option={current} />
         <AgentSteps steps={steps} />
       </div>
@@ -155,12 +205,36 @@ function OrderSummary() {
   );
 }
 
+function savingsText(cost: FabricCost) {
+  const worse = Number(cost.saved_m) < 0;
+  return {
+    worse,
+    label: worse ? "lebih boros" : "lebih hemat",
+    meters: `${num(Math.abs(Number(cost.saved_m)), 2)} m`,
+    percent: `${num(Math.abs(Number(cost.saved_m) / Number(cost.baseline_m)) * 100)}%`,
+    rupiah: rupiah(Math.abs(cost.saved_rp)),
+  };
+}
+
 function ComparisonCard({ option }: { option: PlanOption }) {
-  const s = savings(option, plan.manual, plan.price_per_m);
-  const max = Math.max(plan.manual.fabric_m, option.fabric_m);
+  const s = savingsText(option.cost);
+  const manual = Number(option.cost.baseline_m);
+  const agent = Number(option.cost.fabric_m);
+  const max = Math.max(manual, agent);
+  const total = SIZES.reduce((n, size) => n + plan.size_qty[size], 0);
   const rows = [
-    { label: "Cara manual", m: plan.manual.fabric_m, eff: plan.manual.efficiency_pct, ai: false },
-    { label: `Agen (opsi ${option.id})`, m: option.fabric_m, eff: option.efficiency_pct, ai: true },
+    {
+      label: "Cara manual",
+      m: manual,
+      note: `${num(plan.consumption_m_per_piece, 2)} m × ${total} pcs`,
+      bar: "bg-neutral-400",
+    },
+    {
+      label: `Agen (opsi ${option.id})`,
+      m: agent,
+      note: `efisiensi ${num(option.efficiency_pct)}%`,
+      bar: s.worse ? "bg-red-500" : "bg-green-600",
+    },
   ];
 
   return (
@@ -173,23 +247,23 @@ function ComparisonCard({ option }: { option: PlanOption }) {
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-        <Stat value={`${num(s.meters)} m`} label="kain lebih hemat" />
-        <Stat value={`${num(s.percent)}%`} label="dari kebutuhan manual" />
-        <Stat value={rupiah(s.rupiah)} label="perkiraan biaya hemat" />
+        <Stat worse={s.worse} value={s.meters} label={`kain ${s.label}`} />
+        <Stat worse={s.worse} value={s.percent} label={`${s.label} dari cara manual`} />
+        <Stat worse={s.worse} value={s.rupiah} label={`perkiraan biaya ${s.label}`} />
       </div>
 
       <ul className="mt-4 space-y-3">
         {rows.map((r) => (
           <li key={r.label}>
-            <div className="flex justify-between text-xs">
-              <span className={r.ai ? "font-medium" : "text-neutral-600"}>{r.label}</span>
-              <span className="text-neutral-600">
-                {num(r.m)} m · efisiensi {num(r.eff)}%
+            <div className="flex justify-between gap-2 text-xs">
+              <span className="font-medium">{r.label}</span>
+              <span className="text-right text-neutral-600">
+                {num(r.m, 2)} m · {r.note}
               </span>
             </div>
             <div className="mt-1 h-2.5 rounded-full bg-neutral-100">
               <div
-                className={`h-full rounded-full ${r.ai ? "bg-green-600" : "bg-neutral-400"}`}
+                className={`h-full rounded-full ${r.bar}`}
                 style={{ width: `${(r.m / max) * 100}%` }}
               />
             </div>
@@ -199,17 +273,25 @@ function ComparisonCard({ option }: { option: PlanOption }) {
 
       <p className="mt-3 text-xs text-neutral-500">
         Angka ilustrasi dari data sintetis, bukan hasil ukur di lapangan. Harga kain contoh{" "}
-        {rupiah(plan.price_per_m)}/m. Cara manual = marker per ukuran tanpa nesting.
+        {rupiah(plan.price_per_m)}/m. Cara manual = pemakaian per potong × jumlah potong. Kain agen
+        sudah termasuk kelonggaran {plan.end_allowance_cm} cm per lapis dan cadangan{" "}
+        {plan.buffer_pct}%.
       </p>
     </section>
   );
 }
 
-function Stat({ value, label }: { value: string; label: string }) {
+function Stat({ value, label, worse }: { value: string; label: string; worse: boolean }) {
   return (
-    <div className="rounded-md bg-green-50 px-2 py-2">
-      <p className="text-base font-semibold text-green-800 sm:text-lg">{value}</p>
-      <p className="text-[11px] leading-tight text-green-900/70">{label}</p>
+    <div className={`rounded-md px-2 py-2 ${worse ? "bg-red-50" : "bg-green-50"}`}>
+      <p
+        className={`text-base font-semibold sm:text-lg ${worse ? "text-red-700" : "text-green-800"}`}
+      >
+        {value}
+      </p>
+      <p className={`text-[11px] leading-tight ${worse ? "text-red-900/70" : "text-green-900/70"}`}>
+        {label}
+      </p>
     </div>
   );
 }
@@ -239,7 +321,7 @@ function LaysCard({ option }: { option: PlanOption }) {
                   <span className="block text-xs text-neutral-500">{pieces(lay)} pcs</span>
                 </td>
                 <td className="px-2 py-2 text-right">{lay.layers}</td>
-                <td className="py-2 pl-2 text-right">{num(lay.marker_length_m, 2)} m</td>
+                <td className="py-2 pl-2 text-right">{num(lay.marker.length_mm / 1000, 2)} m</td>
               </tr>
             ))}
           </tbody>
@@ -254,9 +336,9 @@ function LaysCard({ option }: { option: PlanOption }) {
 
 function ApprovalCard({
   option,
-  approval,
+  status,
   mode,
-  replanReason,
+  notice,
   remaining,
   onApprove,
   onReject,
@@ -264,17 +346,17 @@ function ApprovalCard({
   onMode,
 }: {
   option: PlanOption;
-  approval: ApprovalRequest;
+  status: ApprovalStatus;
   mode: Mode;
-  replanReason: string | null;
+  notice: Notice | null;
   remaining: PlanOption[];
   onApprove: () => void;
   onReject: (reason: string) => void;
   onChoose: (id: string) => void;
   onMode: (m: Mode) => void;
 }) {
-  const s = savings(option, plan.manual, plan.price_per_m);
-  const exhausted = approval.status === "rejected" && remaining.length === 0;
+  const s = savingsText(option.cost);
+  const { approval } = option;
 
   return (
     <section className="rounded-lg border-2 border-neutral-900 bg-white p-4">
@@ -282,17 +364,25 @@ function ApprovalCard({
         <h2 className="text-xs font-medium uppercase tracking-wide text-neutral-500">
           Gerbang G1 · Kunci marker
         </h2>
-        <StatusPill status={mode === "replanning" ? "jalan" : approval.status} />
+        <StatusPill status={mode === "replanning" ? "jalan" : status} />
       </div>
 
       {mode === "replanning" ? (
         <p className="mt-4 text-sm text-neutral-700">Agen menyusun ulang rencana…</p>
-      ) : exhausted ? (
+      ) : status === "rejected" ? (
         <div className="mt-3 text-sm">
-          <p>Semua opsi sudah ditolak. Ubah pesanan atau lebar kain, lalu kirim ulang ke agen.</p>
+          {notice && <NoticeBox notice={notice} />}
+          {remaining.length > 0 ? (
+            <OptionPicker options={remaining} onChoose={onChoose} />
+          ) : (
+            <p className="mt-3">Semua opsi sudah ditolak.</p>
+          )}
+          <p className="mt-3 text-neutral-600">
+            Atau ubah pesanan dan lebar kain, lalu kirim ulang ke agen.
+          </p>
           <Link
             href="/pesanan/baru"
-            className="mt-3 inline-block rounded-md border border-neutral-300 px-4 py-2 hover:bg-neutral-100"
+            className="mt-2 inline-block rounded-md border border-neutral-300 px-4 py-2 hover:bg-neutral-100"
           >
             Ubah pesanan
           </Link>
@@ -302,21 +392,16 @@ function ApprovalCard({
           <p className="mt-3 text-base font-semibold">
             Opsi {option.id}: {option.title}
           </p>
-          <p className="mt-1 text-sm text-neutral-600">{option.reason}</p>
-          {replanReason && (
-            <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              Disusun ulang karena: {replanReason}
-            </p>
-          )}
+          {notice && <NoticeBox notice={notice} />}
           <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
-            <Fact label="Kain" value={`${num(option.fabric_m)} m`} />
+            <Fact label="Kain" value={`${num(Number(option.cost.fabric_m), 2)} m`} />
             <Fact label="Efisiensi" value={`${num(option.efficiency_pct)}%`} />
-            <Fact label="Hemat" value={rupiah(s.rupiah)} />
+            <Fact label={s.worse ? "Lebih boros" : "Hemat"} value={s.rupiah} />
           </dl>
 
-          {approval.status === "approved" ? (
+          {status === "approved" ? (
             <div className="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-900">
-              <p className="font-medium">Marker dikunci. Siap dipotong.</p>
+              <p className="font-medium">Marker dikunci. Siap dicetak.</p>
               <p className="mt-1 text-xs">
                 Langkah berikutnya: agen menyiapkan draf pesanan kain (G2).
               </p>
@@ -364,6 +449,14 @@ function ApprovalCard({
   );
 }
 
+function NoticeBox({ notice }: { notice: Notice }) {
+  const tone =
+    notice.tone === "warning" ? "bg-amber-50 text-amber-900" : "bg-blue-50 text-blue-900";
+  return (
+    <p className={`mt-2 break-words rounded-md px-3 py-2 text-xs ${tone}`}>{notice.text}</p>
+  );
+}
+
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md bg-neutral-50 px-2 py-1.5">
@@ -387,12 +480,12 @@ function RejectForm({
       <div className="mt-2 flex flex-wrap gap-2">
         {REJECT_REASONS.map((r) => (
           <button
-            key={r}
+            key={r.code}
             type="button"
-            onClick={() => setReason(r)}
-            className={`rounded-full border px-3 py-1 text-xs ${reason === r ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 hover:bg-neutral-100"}`}
+            onClick={() => setReason(r.label)}
+            className={`rounded-full border px-3 py-1 text-xs ${reason === r.label ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 hover:bg-neutral-100"}`}
           >
-            {r}
+            {r.label}
           </button>
         ))}
       </div>
@@ -432,7 +525,7 @@ function OptionPicker({
 }: {
   options: PlanOption[];
   onChoose: (id: string) => void;
-  onCancel: () => void;
+  onCancel?: () => void;
 }) {
   return (
     <div className="mt-4 space-y-2">
@@ -448,17 +541,19 @@ function OptionPicker({
             Opsi {o.id}: {o.title}
           </span>
           <span className="block text-xs text-neutral-600">
-            {num(o.fabric_m)} m · efisiensi {num(o.efficiency_pct)}% · {o.lays.length} hamparan
+            {num(Number(o.cost.fabric_m), 2)} m · efisiensi {num(o.efficiency_pct)}% · {o.lays.length} hamparan
           </span>
         </button>
       ))}
-      <button
-        type="button"
-        onClick={onCancel}
-        className="w-full rounded-md border border-neutral-300 px-4 py-2.5 text-sm hover:bg-neutral-100"
-      >
-        Batal
-      </button>
+      {onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="w-full rounded-md border border-neutral-300 px-4 py-2.5 text-sm hover:bg-neutral-100"
+        >
+          Batal
+        </button>
+      )}
     </div>
   );
 }

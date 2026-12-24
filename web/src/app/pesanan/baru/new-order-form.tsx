@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   FABRIC_WIDTH_MAX_CM,
@@ -20,7 +21,7 @@ import {
   type Size,
 } from "@/lib/order-draft";
 
-type Phase = "input" | "reading" | "review" | "submitted";
+type Phase = "input" | "reading" | "review";
 
 const DEFAULT_INSTRUCTION = "Siapkan produksi pesanan ini";
 const WIDTH_OPTIONS = [150, 160, 180];
@@ -31,6 +32,7 @@ const input =
   "mt-1 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none disabled:bg-neutral-50 disabled:text-neutral-500";
 
 export function NewOrderForm() {
+  const router = useRouter();
   const [phase, setPhase] = useState<Phase>("input");
   const [text, setText] = useState("");
   const [instruction, setInstruction] = useState(DEFAULT_INSTRUCTION);
@@ -69,13 +71,6 @@ export function NewOrderForm() {
     setPhase("input");
     setDraft(null);
     setUnrecognized(false);
-  }
-
-  function startOver() {
-    reset();
-    setText("");
-    setInstruction(DEFAULT_INSTRUCTION);
-    pickPhoto(null);
   }
 
   return (
@@ -199,25 +194,9 @@ export function NewOrderForm() {
               draft={draft}
               unrecognized={unrecognized}
               onChange={setDraft}
-              onSubmit={() => setPhase("submitted")}
+              onSubmit={() => router.push("/rencana")}
             />
           </>
-        )}
-        {phase === "submitted" && (
-          <div className={card}>
-            <h2 className="text-sm font-medium">Draf pesanan dikirim ke agen (tiruan)</h2>
-            <p className="mt-2 text-sm text-neutral-600">
-              Langkah berikutnya: agen mengambil pola (<code>get_pattern_set</code>) lalu menyusun
-              rencana hamparan (<code>plan_lays</code>).
-            </p>
-            <button
-              type="button"
-              onClick={startOver}
-              className="mt-4 rounded-md border border-neutral-300 px-4 py-2 text-sm hover:bg-neutral-100"
-            >
-              Buat pesanan baru
-            </button>
-          </div>
         )}
       </aside>
     </div>
