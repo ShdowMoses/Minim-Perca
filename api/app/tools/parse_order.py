@@ -34,7 +34,7 @@ Hari ini {hari}, {today}.
   Model lain (celana, jaket, hoodie, lengan panjang) = null dan tulis di unsupported.
 - fabric_type: bahan beserta warnanya kalau ada, misalnya "Combed 30s hitam".
 - fabric_width_cm: lebar kain dalam cm. "lebar 1,8 m" = 180. Panjang kain atau gramasi bukan lebar.
-- needed_by: tenggat. Kalau tahunnya tidak ditulis, pakai tanggal terdekat setelah hari ini.
+- needed_by_year_written: true hanya kalau angka tahunnya tertulis di pesanan.
 - size_lines: satu baris untuk tiap jumlah, urut sesuai pesanan. JANGAN menjumlahkan sendiri.
   action "isi" = jumlah awal atau pengganti ("M 50", "M jadi 50").
   action "tambah" = tambahan ("tambah 10 XL"), juga ukuran sama yang muncul lagi untuk warna lain.
@@ -65,10 +65,22 @@ class RawOrder(BaseModel):
     fabric_type: str | None
     fabric_width_cm: float | None
     needed_by: date | None
+    needed_by_year_written: bool
     size_lines: list[SizeLine]
     stated_total_qty: int | None
     stated_total_unit: Unit | None
     unsupported: list[str]
+    
+def next_occurrence(day: date, today: date) -> date:
+    """Tanggal dan bulan yang sama, di tahun terdekat yang belum lewat."""
+    for year in range(today.year, today.year + 9):
+        try:
+            candidate = day.replace(year=year)
+        except ValueError:  # 29 Februari hanya ada di tahun kabisat
+            continue
+        if candidate >= today:
+            return candidate
+    return day
 
 
 def to_draft(raw: RawOrder, today: date) -> OrderDraft:
@@ -94,6 +106,8 @@ def to_draft(raw: RawOrder, today: date) -> OrderDraft:
         width = None
 
     needed_by = raw.needed_by
+    if needed_by is not None and needed_by < today and not raw.needed_by_year_written:
+        needed_by = next_occurrence(needed_by, today)
     if needed_by is not None and needed_by < today:
         warnings.append(f"Tenggat {needed_by:%d-%m-%Y} sudah lewat")
         needed_by = None

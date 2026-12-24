@@ -23,6 +23,7 @@ def raw(**changes) -> dict:
     return {
         "customer_label": None, "template": "kaos", "fabric_type": "Combed 30s", "fabric_width_cm": 180,
         "needed_by": "2027-01-15", "size_lines": [line("M", 10)], "stated_total_qty": None,
+        "needed_by_year_written": False,
         "stated_total_unit": None, "unsupported": [], **changes,
     }
 
@@ -75,7 +76,7 @@ def test_empty_values_become_missing():
 
 @pytest.mark.parametrize(("changes", "field", "word"), [
     ({"fabric_width_cm": 20}, "fabric_width_cm", "20 cm"),
-    ({"needed_by": "2020-01-01"}, "needed_by", "sudah lewat"),
+    ({"needed_by": "2020-01-01", "needed_by_year_written": True}, "needed_by", "sudah lewat"),
     ({"size_lines": [line("M", 5, "kurang")]}, "size_qty", "kurang dari nol"),
 ])
 def test_impossible_values_are_dropped_with_warning(changes, field, word):
@@ -131,3 +132,8 @@ def test_eval_notices_wrong_answer():
                       fabric_type="Combed 30s")
     assert differences(good, expect) == []
     assert differences(good.model_copy(update={"stated_total": 125}), expect)
+    
+def test_wrong_year_from_gemini_is_fixed():
+    draft = parse(needed_by="2026-01-15")
+    assert draft.needed_by == date(2027, 1, 15)
+    assert draft.warnings == []
