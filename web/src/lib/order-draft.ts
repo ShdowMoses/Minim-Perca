@@ -6,12 +6,13 @@ export type Size = (typeof SIZES)[number];
 export const PATTERN_TEMPLATES = [
   { id: "kaos", label: "Kaos oblong" },
   { id: "kemeja", label: "Kemeja pendek" },
-  { id: "rok", label: "Rok/celana kerja" },
+  { id: "rok", label: "Rok kerja" },
 ] as const;
 export type PatternTemplateId = (typeof PATTERN_TEMPLATES)[number]["id"];
 
 export const FABRIC_WIDTH_MIN_CM = 50;
 export const FABRIC_WIDTH_MAX_CM = 320;
+export const MAX_TOTAL_QTY = 5000; // sama dengan MAX_TOTAL di plan_lays
 
 export type RequiredField =
   | "template_id"
@@ -28,6 +29,7 @@ export type OrderDraft = {
   needed_by: string | null;
   size_qty: Record<Size, number>;
   stated_total: number | null;
+  warnings: string[];
   missing_fields: RequiredField[];
 };
 
@@ -66,6 +68,7 @@ export function emptyDraft(): OrderDraft {
     needed_by: null,
     size_qty: { S: 0, M: 0, L: 0, XL: 0, XXL: 0 },
     stated_total: null,
+    warnings: [],
   });
 }
 
@@ -77,11 +80,25 @@ export function widthError(width: number | null): string | null {
   return null;
 }
 
+export function todayWib(): string {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+export function deadlineError(neededBy: string | null): string | null {
+  return neededBy !== null && neededBy < todayWib() ? "Tenggat sudah lewat" : null;
+}
+
+export function totalError(total: number): string | null {
+  return total > MAX_TOTAL_QTY
+    ? `Total maksimal ${MAX_TOTAL_QTY.toLocaleString("id-ID")} pcs per pesanan`
+    : null;
+}
+
 export const SAMPLE_MESSAGES = {
   lengkap:
-    "Kak, kaos polos 120 pcs ya. S 30, M 50, L 40. Bahan combed 30s lebar 180. Tambah 10 XL, yang M kurangi 5. Butuh 15 Januari.",
+    "Kak, kaos polos 120 pcs ya. S 30, M 50, L 40. Bahan combed 30s lebar 180. Tambah 10 XL, yang M kurangi 5. Butuh 15 Februari.",
   tanpaLebar:
-    "Siang kak, pesan kemeja pendek seragam 80 pcs: M 30, L 35, XL 15. Kain katun drill warna navy. Bisa jadi tanggal 20 Januari?",
+    "Siang kak, pesan kemeja pendek seragam 80 pcs: M 30, L 35, XL 15. Kain katun drill warna navy. Bisa jadi tanggal 20 Februari?",
 } as const;
 
 const MOCK_DRAFTS: Record<keyof typeof SAMPLE_MESSAGES, Omit<OrderDraft, "missing_fields">> = {
@@ -90,18 +107,20 @@ const MOCK_DRAFTS: Record<keyof typeof SAMPLE_MESSAGES, Omit<OrderDraft, "missin
     template_id: "kaos",
     fabric_type: "Combed 30s",
     fabric_width_cm: 180,
-    needed_by: "2027-01-15",
+    needed_by: "2027-02-15",
     size_qty: { S: 30, M: 45, L: 40, XL: 10, XXL: 0 },
     stated_total: 120,
+    warnings: [],
   },
   tanpaLebar: {
     customer_label: null,
     template_id: "kemeja",
     fabric_type: "Katun drill navy",
     fabric_width_cm: null,
-    needed_by: "2027-01-20",
+    needed_by: "2027-02-20",
     size_qty: { S: 0, M: 30, L: 35, XL: 15, XXL: 0 },
     stated_total: 80,
+    warnings: [],
   },
 };
 

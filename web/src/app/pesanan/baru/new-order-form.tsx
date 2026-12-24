@@ -8,7 +8,10 @@ import {
   PATTERN_TEMPLATES,
   SAMPLE_MESSAGES,
   SIZES,
+  deadlineError,
   mockParseOrder,
+  todayWib,
+  totalError,
   totalQty,
   widthError,
   withMissingFields,
@@ -174,6 +177,11 @@ export function NewOrderForm() {
               </button>
             )}
           </div>
+          {phase === "review" && (
+            <p className="mt-2 text-xs text-neutral-500 sm:text-right">
+              &quot;Ubah pesanan&quot; akan menghapus koreksi yang sudah kamu isi di hasil baca.
+            </p>
+          )}
         </section>
       </div>
 
@@ -265,7 +273,9 @@ function DraftReview({
   const total = totalQty(draft.size_qty);
   const wError = widthError(draft.fabric_width_cm);
   const totalMismatch = draft.stated_total !== null && draft.stated_total !== total;
-  const canSubmit = missing.length === 0 && !wError;
+  const dError = deadlineError(draft.needed_by);
+  const tError = totalError(total);
+  const canSubmit = missing.length === 0 && !wError && !dError && !tError;
 
   function set<K extends keyof OrderDraft>(key: K, value: OrderDraft[K]) {
     onChange(withMissingFields({ ...draft, [key]: value }));
@@ -379,10 +389,12 @@ function DraftReview({
           <input
             id="needed-by"
             type="date"
+            min={todayWib()}
             value={draft.needed_by ?? ""}
             onChange={(e) => setText("needed_by", e.target.value)}
             className={input}
           />
+          {dError && <p className="mt-1 text-xs text-red-600">{dError}</p>}
         </div>
       </div>
 
@@ -403,7 +415,7 @@ function DraftReview({
                   type="number"
                   inputMode="numeric"
                   min={0}
-                  value={draft.size_qty[s]}
+                  value={String(draft.size_qty[s])}
                   onChange={(e) => setQty(s, e.target.value)}
                   className="w-20 rounded border border-neutral-300 px-2 py-1 text-right"
                 />
@@ -416,6 +428,16 @@ function DraftReview({
           </tr>
         </tbody>
       </table>
+
+      {tError && <p className="mt-2 text-xs text-red-600">{tError}</p>}
+
+      {draft.warnings.length > 0 && (
+        <ul className="mt-3 space-y-1 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
+          {draft.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
 
       {totalMismatch && (
         <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
