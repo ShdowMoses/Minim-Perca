@@ -1,0 +1,70 @@
+{
+  "note": "Data sintetis. Foto nota dibuat dengan font tulisan tangan (Caveat, Kalam, Patrick Hand; lisensi OFL). Nama pemesan fiktif.",
+  "today": "2026-12-24",
+  "cases": [
+    {
+      "id": "teks-1-tambah-kurang",
+      "text": "Kak, kaos polos 120 pcs ya. S 30, M 50, L 40. Bahan combed 30s lebar 180. Tambah 10 XL, yang M kurangi 5. Butuh 15 Januari.",
+      "expect": {
+        "template_id": "kaos", "fabric_words": ["combed", "30s"], "fabric_width_cm": 180, "needed_by": "2027-01-15",
+        "size_qty": {"S": 30, "M": 45, "L": 40, "XL": 10, "XXL": 0}, "stated_total": 120, "customer_words": [], "warning_words": []
+      }
+    },
+    {
+      "id": "teks-2-tanpa-lebar",
+      "text": "Siang kak, pesan kemeja pendek seragam 80 pcs: M 30, L 35, XL 15. Kain katun drill warna navy. Bisa jadi tanggal 20 Januari?",
+      "expect": {
+        "template_id": "kemeja", "fabric_words": ["drill", "navy"], "fabric_width_cm": null, "needed_by": "2027-01-20",
+        "size_qty": {"S": 0, "M": 30, "L": 35, "XL": 15, "XXL": 0}, "stated_total": 80, "customer_words": [], "warning_words": []
+      }
+    },
+    {
+      "id": "teks-3-lusin",
+      "text": "Min mau order kaos polos 10 lusin. M 4 lusin, L 4 lusin, XL 2 lusin. Cotton combed 24s putih, lebar kainnya 1,8 meter. Ditunggu tgl 10 bulan depan ya",
+      "expect": {
+        "template_id": "kaos", "fabric_words": ["combed", "24s"], "fabric_width_cm": 180, "needed_by": "2027-01-10",
+        "size_qty": {"S": 0, "M": 48, "L": 48, "XL": 24, "XXL": 0}, "stated_total": 120, "customer_words": [], "warning_words": []
+      }
+    },
+    {
+      "id": "teks-4-masing-masing",
+      "text": "Assalamualaikum, saya Bu Ratih dari Koperasi Sinar Pagi. Mau pesan rok kerja span masing-masing 15 untuk S, M, L, dan XL. Bahan semi wool hitam lebar 150 cm. Paling lambat 31/1/2027. Terima kasih",
+      "expect": {
+        "template_id": "rok", "fabric_words": ["wool", "hitam"], "fabric_width_cm": 150, "needed_by": "2027-01-31",
+        "size_qty": {"S": 15, "M": 15, "L": 15, "XL": 15, "XXL": 0}, "stated_total": null, "customer_words": ["ratih"], "warning_words": []
+      }
+    },
+    {
+      "id": "teks-5-tidak-didukung",
+      "text": "kak bikin kemeja lengan pendek toyobo maroon, M 20 L 20 XL 10, 3XL 5 sama celana panjang 10 ya",
+      "expect": {
+        "template_id": "kemeja", "fabric_words": ["toyobo", "maroon"], "fabric_width_cm": null, "needed_by": null,
+        "size_qty": {"S": 0, "M": 20, "L": 20, "XL": 10, "XXL": 0}, "stated_total": null, "customer_words": [], "warning_words": ["3xl", "celana"]
+      }
+    },
+    {
+      "id": "foto-1-kaos",
+      "image": "nota-1.jpg",
+      "expect": {
+        "template_id": "kaos", "fabric_words": ["combed", "30s", "hitam"], "fabric_width_cm": 180, "needed_by": "2027-01-18",
+        "size_qty": {"S": 24, "M": 36, "L": 30, "XL": 10, "XXL": 0}, "stated_total": 100, "customer_words": ["dukuh asri"], "warning_words": []
+      }
+    },
+    {
+      "id": "foto-2-dicoret",
+      "image": "nota-2.jpg",
+      "expect": {
+        "template_id": "kemeja", "fabric_words": ["drill", "khaki"], "fabric_width_cm": null, "needed_by": "2027-01-25",
+        "size_qty": {"S": 0, "M": 35, "L": 40, "XL": 15, "XXL": 5}, "stated_total": null, "customer_words": ["wening"], "warning_words": []
+      }
+    },
+    {
+      "id": "foto-3-total-beda",
+      "image": "nota-3.jpg",
+      "expect": {
+        "template_id": "rok", "fabric_words": ["wool", "navy"], "fabric_width_cm": 150, "needed_by": "2027-02-05",
+        "size_qty": {"S": 20, "M": 25, "L": 10, "XL": 0, "XXL": 0}, "stated_total": 60, "customer_words": ["tunas mekar"], "warning_words": []
+      }
+    }
+  ]
+}
