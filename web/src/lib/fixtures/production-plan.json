@@ -1,0 +1,275 @@
+{
+  "order_label": "Pesanan #DEMO-001",
+  "template_id": "kaos",
+  "template_label": "Kaos oblong",
+  "fabric_type": "Combed 30s",
+  "fabric_width_cm": 180,
+  "size_qty": {
+    "S": 30,
+    "M": 45,
+    "L": 40,
+    "XL": 10,
+    "XXL": 0
+  },
+  "price_per_m": 45000,
+  "end_allowance_cm": 2,
+  "buffer_pct": 3,
+  "consumption_m_per_piece": 0.65,
+  "options": [
+    {
+      "id": "A",
+      "title": "Utamakan hamparan sedikit",
+      "lays": [
+        {
+          "ratio": {
+            "S": 3,
+            "M": 4,
+            "L": 4,
+            "XL": 1
+          },
+          "layers": 10,
+          "marker": {
+            "marker_id": "mk-demo-001-a1",
+            "length_mm": 7223.9,
+            "efficiency_pct": 81.5
+          }
+        },
+        {
+          "ratio": {
+            "M": 1
+          },
+          "layers": 5,
+          "marker": {
+            "marker_id": "mk-demo-001-a2",
+            "length_mm": 650.0,
+            "efficiency_pct": 74.01
+          }
+        }
+      ],
+      "efficiency_pct": 81.18,
+      "cost": {
+        "fabric_m": "78.07",
+        "cost_rp": 3513150,
+        "baseline_m": "81.25",
+        "saved_m": "3.18",
+        "saved_rp": 143100
+      },
+      "approval": {
+        "approval_id": "apv-demo-g1-a",
+        "gate": "G1",
+        "tool": "lock_marker",
+        "target_id": "opsi-demo-001-a",
+        "payload_hash": "b08c5be08549e6795725c142144b825664b7074a38482a3f17c48365b4ea37ea"
+      }
+    },
+    {
+      "id": "B",
+      "title": "Ukuran lebih dicampur per marker",
+      "lays": [
+        {
+          "ratio": {
+            "S": 4,
+            "M": 6,
+            "L": 5,
+            "XL": 1
+          },
+          "layers": 7,
+          "marker": {
+            "marker_id": "mk-demo-001-b1",
+            "length_mm": 9586.4,
+            "efficiency_pct": 81.5
+          }
+        },
+        {
+          "ratio": {
+            "S": 2,
+            "M": 3,
+            "L": 5,
+            "XL": 3
+          },
+          "layers": 1,
+          "marker": {
+            "marker_id": "mk-demo-001-b2",
+            "length_mm": 8084.9,
+            "efficiency_pct": 81.5
+          }
+        }
+      ],
+      "efficiency_pct": 81.5,
+      "cost": {
+        "fabric_m": "77.62",
+        "cost_rp": 3492900,
+        "baseline_m": "81.25",
+        "saved_m": "3.63",
+        "saved_rp": 163350
+      },
+      "approval": {
+        "approval_id": "apv-demo-g1-b",
+        "gate": "G1",
+        "tool": "lock_marker",
+        "target_id": "opsi-demo-001-b",
+        "payload_hash": "290578124c563a67e2b5f422065f788aec636d9acef0910452ab69edbb65e40e"
+      }
+    },
+    {
+      "id": "C",
+      "title": "Marker lebih pendek",
+      "lays": [
+        {
+          "ratio": {
+            "S": 2,
+            "M": 4,
+            "L": 4,
+            "XL": 1
+          },
+          "layers": 10,
+          "marker": {
+            "marker_id": "mk-demo-001-c1",
+            "length_mm": 6676.9,
+            "efficiency_pct": 81.5
+          }
+        },
+        {
+          "ratio": {
+            "S": 2,
+            "M": 1
+          },
+          "layers": 5,
+          "marker": {
+            "marker_id": "mk-demo-001-c2",
+            "length_mm": 1715.8,
+            "efficiency_pct": 80.0
+          }
+        }
+      ],
+      "efficiency_pct": 81.33,
+      "cost": {
+        "fabric_m": "77.92",
+        "cost_rp": 3506400,
+        "baseline_m": "81.25",
+        "saved_m": "3.33",
+        "saved_rp": 149850
+      },
+      "approval": {
+        "approval_id": "apv-demo-g1-c",
+        "gate": "G1",
+        "tool": "lock_marker",
+        "target_id": "opsi-demo-001-c",
+        "payload_hash": "632a028b38e5bcc9e12464c4d43383936225c165201b8ff820cb3477df03e9a9"
+      }
+    }
+  ],
+  "replans": {
+    "too_long": {
+      "steps": [
+        {
+          "tool": "plan_lays",
+          "text": "Menyusun ulang hamparan, marker maksimal 4 m"
+        },
+        {
+          "tool": "run_nesting",
+          "text": "Menyusun marker baru"
+        }
+      ],
+      "option": {
+        "title": "Marker maksimal 4 m",
+        "lays": [
+          {
+            "ratio": {
+              "S": 1,
+              "M": 2,
+              "L": 2
+            },
+            "layers": 20,
+            "marker": {
+              "marker_id": "mk-demo-001-r11",
+              "length_mm": 3053.8,
+              "efficiency_pct": 80.0
+            }
+          },
+          {
+            "ratio": {
+              "S": 2,
+              "M": 1,
+              "XL": 2
+            },
+            "layers": 5,
+            "marker": {
+              "marker_id": "mk-demo-001-r12",
+              "length_mm": 3104.6,
+              "efficiency_pct": 80.0
+            }
+          }
+        ],
+        "efficiency_pct": 80.0,
+        "cost": {
+          "fabric_m": "79.42",
+          "cost_rp": 3573900,
+          "baseline_m": "81.25",
+          "saved_m": "1.83",
+          "saved_rp": 82350
+        },
+        "approval": {
+          "approval_id": "apv-demo-g1-r1",
+          "gate": "G1",
+          "tool": "lock_marker",
+          "target_id": "opsi-demo-001-r1",
+          "payload_hash": "810f2eb14afd1d224c4519eb7cb8f06f7b1b177bbaeb042b7f0e12e769a58d66"
+        }
+      }
+    },
+    "wasteful": {
+      "steps": [
+        {
+          "tool": "run_nesting",
+          "text": "Menyusun marker lagi dengan waktu lebih lama"
+        }
+      ],
+      "option": {
+        "title": "Marker lebih rapat",
+        "lays": [
+          {
+            "ratio": {
+              "S": 3,
+              "M": 4,
+              "L": 4,
+              "XL": 1
+            },
+            "layers": 10,
+            "marker": {
+              "marker_id": "mk-demo-001-r21",
+              "length_mm": 7119.1,
+              "efficiency_pct": 82.7
+            }
+          },
+          {
+            "ratio": {
+              "M": 1
+            },
+            "layers": 5,
+            "marker": {
+              "marker_id": "mk-demo-001-r22",
+              "length_mm": 639.7,
+              "efficiency_pct": 75.2
+            }
+          }
+        ],
+        "efficiency_pct": 82.38,
+        "cost": {
+          "fabric_m": "76.94",
+          "cost_rp": 3462300,
+          "baseline_m": "81.25",
+          "saved_m": "4.31",
+          "saved_rp": 193950
+        },
+        "approval": {
+          "approval_id": "apv-demo-g1-r2",
+          "gate": "G1",
+          "tool": "lock_marker",
+          "target_id": "opsi-demo-001-r2",
+          "payload_hash": "b63340e6808f7052215b17c2d06cb4905cb75529226417babc79da54214e22f5"
+        }
+      }
+    }
+  }
+}
