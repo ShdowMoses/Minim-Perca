@@ -75,6 +75,11 @@ export function PatternPreview({
         </svg>
         Arah serat: sejajar panjang kain saat dipotong.
       </p>
+      {pieces.some((p) => p.name === "rib_leher") && (
+        <p className="mt-1 text-xs text-neutral-600">
+          Rib leher memakai bahan lain, jadi tidak masuk hitungan kain.
+        </p>
+      )}
     </section>
   );
 }
