@@ -23,6 +23,17 @@ COPY app ./app
 COPY tests ./tests
 CMD ["pytest", "-q"]
 
+# Image worker antrean: docker build --target celery worker
+FROM python:3.13-slim-bookworm AS celery
+COPY --from=build /src/sparrow/target/release/sparrow /usr/local/bin/sparrow
+WORKDIR /worker
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app ./app
+WORKDIR /worker/app
+USER nobody
+CMD ["celery", "-A", "tasks", "worker", "--loglevel=info", "--concurrency=1"]
+
 # Image runtime Sparrow
 FROM debian:bookworm-slim
 COPY --from=build /src/sparrow/target/release/sparrow /usr/local/bin/sparrow

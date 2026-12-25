@@ -1,0 +1,14 @@
+# Redis dan worker nesting untuk pengembangan lokal.
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+  worker:
+    build:
+      context: ./worker
+      target: celery
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - redis
