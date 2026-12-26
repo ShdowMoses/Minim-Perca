@@ -124,7 +124,7 @@ const MOCK_DRAFTS: Record<keyof typeof SAMPLE_MESSAGES, Omit<OrderDraft, "missin
   },
 };
 
-export function mockParseOrder(text: string): OrderDraft {
+export function sampleDraft(text: string): OrderDraft | null {
   const trimmed = text.trim();
   for (const key of Object.keys(SAMPLE_MESSAGES) as (keyof typeof SAMPLE_MESSAGES)[]) {
     if (trimmed === SAMPLE_MESSAGES[key]) {
@@ -132,5 +132,5 @@ export function mockParseOrder(text: string): OrderDraft {
       return withMissingFields({ ...d, size_qty: { ...d.size_qty } });
     }
   }
-  return emptyDraft();
+  return null;
 }

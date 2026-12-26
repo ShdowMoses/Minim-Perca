@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { MAX_PHOTO_BYTES, MAX_TEXT_CHARS, ParseOrderError, parseOrder } from "@/lib/api";
 import {
   FABRIC_WIDTH_MAX_CM,
   FABRIC_WIDTH_MIN_CM,
@@ -10,7 +11,8 @@ import {
   SAMPLE_MESSAGES,
   SIZES,
   deadlineError,
-  mockParseOrder,
+  emptyDraft,
+  sampleDraft,
   todayWib,
   totalError,
   totalQty,
@@ -22,6 +24,7 @@ import {
 } from "@/lib/order-draft";
 
 type Phase = "input" | "reading" | "review";
+type Source = "agent" | "sample" | "manual";
 
 const DEFAULT_INSTRUCTION = "Siapkan produksi pesanan ini";
 const WIDTH_OPTIONS = [150, 160, 180];
@@ -39,6 +42,8 @@ export function NewOrderForm() {
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [draft, setDraft] = useState<OrderDraft | null>(null);
+  const [source, setSource] = useState<Source>("agent");
+  const [error, setError] = useState<ParseOrderError | null>(null);
   const [unrecognized, setUnrecognized] = useState(false);
   const [askedWidth, setAskedWidth] = useState(false);
 
@@ -48,23 +53,41 @@ export function NewOrderForm() {
     };
   }, [photoUrl]);
 
+  const resultRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (phase !== "input" && window.matchMedia("(max-width: 1023px)").matches) {
+      resultRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [phase]);
+
+  const photoTooBig = photo !== null && photo.size > MAX_PHOTO_BYTES;
+  const sample = photo === null ? sampleDraft(text) : null;
   const locked = phase !== "input";
-  const canSend = (text.trim() !== "" || photo !== null) && instruction.trim() !== "";
+  const canSend = (text.trim() !== "" || photo !== null) && instruction.trim() !== "" && !photoTooBig;
 
   function pickPhoto(file: File | null) {
     setPhoto(file);
     setPhotoUrl(file ? URL.createObjectURL(file) : null);
   }
 
-  function send() {
+  function review(parsed: OrderDraft, from: Source) {
+    setSource(from);
+    setUnrecognized(from === "agent" && parsed.missing_fields.length === 5);
+    setAskedWidth(from !== "manual" && parsed.fabric_width_cm === null);
+    setDraft(parsed);
+    setError(null);
+    setPhase("review");
+  }
+
+  async function send() {
+    setError(null);
     setPhase("reading");
-    setTimeout(() => {
-      const parsed = mockParseOrder(text);
-      setUnrecognized(parsed.missing_fields.length === 5);
-      setAskedWidth(parsed.fabric_width_cm === null);
-      setDraft(parsed);
-      setPhase("review");
-    }, 900);
+    try {
+      review(await parseOrder(text, photo), "agent");
+    } catch (e) {
+      setError(e instanceof ParseOrderError ? e : new ParseOrderError("Pesanan gagal dibaca, coba lagi", true));
+      setPhase("input");
+    }
   }
 
   function reset() {
@@ -77,7 +100,7 @@ export function NewOrderForm() {
     <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="space-y-4">
         <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-800">
-          Mode tiruan: belum tersambung ke agen. Hasil baca memakai data contoh sintetis.
+          Pesanan dibaca AI, jadi periksa hasilnya. Halaman Rencana masih memakai pesanan contoh.
         </p>
 
         <section className={card}>
@@ -101,6 +124,7 @@ export function NewOrderForm() {
               </>
             )}
           </label>
+          {photoTooBig && <p className="mt-2 text-xs text-red-600">Ukuran foto maksimal 10 MB</p>}
           {photoUrl && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={photoUrl} alt="Pratinjau nota" className="mt-3 max-h-48 rounded-md border" />
@@ -135,6 +159,7 @@ export function NewOrderForm() {
             disabled={locked}
             onChange={(e) => setText(e.target.value)}
             rows={4}
+            maxLength={MAX_TEXT_CHARS}
             placeholder="Tempel pesan WhatsApp dari pelanggan di sini"
             className={input}
           />
@@ -172,6 +197,22 @@ export function NewOrderForm() {
               </button>
             )}
           </div>
+          {phase === "input" && error && (
+            <div role="alert" className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-800">
+              <p>{error.message}</p>
+              {error.serviceDown && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    sample ? review(sample, "sample") : review(emptyDraft(), "manual")
+                  }
+                  className="mt-2 rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm hover:bg-red-100"
+                >
+                  {sample ? "Pakai hasil contoh" : "Isi manual"}
+                </button>
+              )}
+            </div>
+          )}
           {phase === "review" && (
             <p className="mt-2 text-xs text-neutral-500 sm:text-right">
               &quot;Ubah pesanan&quot; akan menghapus koreksi yang sudah kamu isi di hasil baca.
@@ -180,18 +221,23 @@ export function NewOrderForm() {
         </section>
       </div>
 
-      <aside className="space-y-4">
+      <aside ref={resultRef} className="scroll-mt-4 space-y-4">
         {phase === "input" && (
           <div className={`${card} text-sm text-neutral-500`}>
             Hasil baca agen akan muncul di sini setelah pesanan dikirim.
           </div>
         )}
-        {phase === "reading" && <AgentSteps reading />}
+        {phase === "reading" && <AgentSteps parseStatus="jalan" />}
         {phase === "review" && draft && (
           <>
-            <AgentSteps asked={askedWidth} answered={draft.fabric_width_cm !== null} />
+            <AgentSteps
+              parseStatus={PARSE_STATUS[source]}
+              asked={askedWidth}
+              answered={draft.fabric_width_cm !== null}
+            />
             <DraftReview
               draft={draft}
+              source={source}
               unrecognized={unrecognized}
               onChange={setDraft}
               onSubmit={() => router.push("/rencana")}
@@ -203,10 +249,29 @@ export function NewOrderForm() {
   );
 }
 
-function AgentSteps({ reading = false, asked = false, answered = false }) {
+const PARSE_STATUS: Record<Source, string> = {
+  agent: "selesai",
+  sample: "contoh",
+  manual: "gagal",
+};
+
+const STATUS_STYLE: Record<string, string> = {
+  selesai: "bg-green-50 text-green-700",
+  gagal: "bg-red-50 text-red-700",
+};
+
+function AgentSteps({
+  parseStatus,
+  asked = false,
+  answered = false,
+}: {
+  parseStatus: string;
+  asked?: boolean;
+  answered?: boolean;
+}) {
   const steps = [
-    { tool: "parse_order", text: "Membaca pesanan", status: reading ? "jalan" : "selesai" },
-    ...(!reading && asked
+    { tool: "parse_order", text: "Membaca pesanan", status: parseStatus },
+    ...(asked
       ? [
           {
             tool: "ask_user",
@@ -226,7 +291,7 @@ function AgentSteps({ reading = false, asked = false, answered = false }) {
               {s.text} <code className="text-xs text-neutral-500">{s.tool}</code>
             </span>
             <span
-              className={`rounded px-2 py-0.5 text-xs ${s.status === "selesai" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-700"}`}
+              className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLE[s.status] ?? "bg-amber-50 text-amber-700"}`}
             >
               {s.status}
             </span>
@@ -239,11 +304,13 @@ function AgentSteps({ reading = false, asked = false, answered = false }) {
 
 function DraftReview({
   draft,
+  source,
   unrecognized,
   onChange,
   onSubmit,
 }: {
   draft: OrderDraft;
+  source: Source;
   unrecognized: boolean;
   onChange: (d: OrderDraft) => void;
   onSubmit: () => void;
@@ -271,16 +338,41 @@ function DraftReview({
 
   return (
     <section className={card}>
-      <h2 className="text-sm font-medium">Hasil baca agen</h2>
-      <p className="mt-0.5 text-xs text-neutral-500">Periksa dan koreksi sebelum agen melanjutkan.</p>
+      <h2 className="text-sm font-medium">
+        {source === "manual" ? "Data pesanan" : "Hasil baca agen"}
+      </h2>
+      <p className="mt-0.5 text-xs text-neutral-500">
+        {source === "manual"
+          ? "Isi sesuai pesanan pelanggan."
+          : "Periksa dan koreksi sebelum agen melanjutkan."}
+      </p>
 
-      {unrecognized && (
+      {source === "sample" && (
         <p className="mt-3 rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
-          Pesanan ini belum bisa dibaca di mode tiruan. Isi datanya langsung di bawah.
+          Ini hasil contoh yang sudah disiapkan, bukan bacaan AI.
         </p>
       )}
 
-      {draft.fabric_width_cm === null && (
+      {unrecognized && (
+        <p className="mt-3 rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+          Agen tidak menemukan data pesanan di kiriman ini. Isi datanya langsung di bawah.
+        </p>
+      )}
+
+      {draft.warnings.length > 0 && (
+        <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
+          <p className="font-medium">Catatan agen</p>
+          <ul className="mt-1 space-y-1">
+            {draft.warnings.map((w, i) => (
+              <li key={i} className="break-words">
+                {w}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {source !== "manual" && draft.fabric_width_cm === null && (
         <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm font-medium text-amber-900">Agen bertanya: lebar kainnya berapa cm?</p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -409,14 +501,6 @@ function DraftReview({
       </table>
 
       {tError && <p className="mt-2 text-xs text-red-600">{tError}</p>}
-
-      {draft.warnings.length > 0 && (
-        <ul className="mt-3 space-y-1 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
-          {draft.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
 
       {totalMismatch && (
         <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
