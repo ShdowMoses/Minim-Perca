@@ -14,7 +14,7 @@ RETRYABLE = {"TIMEOUT", "SPARROW_FAILED"}  # kekeliruan lain pasti terulang, jad
 
 app = Celery("nesting", broker=REDIS_URL, backend=REDIS_URL)
 app.conf.update(
-    task_acks_late=True,            # job diulang kalau worker mati di tengah jalan
+    task_acks_late=True,            # job diulang kalau seluruh worker mati sebelum selesai
     worker_prefetch_multiplier=1,   # nesting lama, jangan borong antrean
     result_expires=86400,           # sementara, sampai tabel nesting_jobs ada
 )
