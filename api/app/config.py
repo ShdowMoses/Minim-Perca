@@ -13,6 +13,7 @@ class Settings:
         self.cors_origins = [o.strip() for o in origins.split(",") if o.strip()]
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
         self.gemini_lite_model = os.getenv("GEMINI_LITE_MODEL", "gemini-3.1-flash-lite")
+        self.redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 
 settings = Settings()
