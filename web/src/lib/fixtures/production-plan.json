@@ -30,8 +30,8 @@
           "layers": 10,
           "marker": {
             "marker_id": "mk-demo-001-a1",
-            "length_mm": 7223.9,
-            "efficiency_pct": 81.5
+            "length_mm": 7176.4,
+            "efficiency_pct": 82.04
           }
         },
         {
@@ -41,25 +41,25 @@
           "layers": 5,
           "marker": {
             "marker_id": "mk-demo-001-a2",
-            "length_mm": 650.0,
-            "efficiency_pct": 74.01
+            "length_mm": 742.3,
+            "efficiency_pct": 64.8
           }
         }
       ],
-      "efficiency_pct": 81.18,
+      "efficiency_pct": 81.19,
       "cost": {
-        "fabric_m": "78.07",
-        "cost_rp": 3513150,
+        "fabric_m": "78.05",
+        "cost_rp": 3512250,
         "baseline_m": "81.25",
-        "saved_m": "3.18",
-        "saved_rp": 143100
+        "saved_m": "3.20",
+        "saved_rp": 144000
       },
       "approval": {
         "approval_id": "apv-demo-g1-a",
         "gate": "G1",
         "tool": "lock_marker",
         "target_id": "opsi-demo-001-a",
-        "payload_hash": "b08c5be08549e6795725c142144b825664b7074a38482a3f17c48365b4ea37ea"
+        "payload_hash": "d56bee57198921ad4d720f1b04212e846b849c3304b64cee08a5288ff190d7ec"
       }
     },
     {
@@ -76,8 +76,8 @@
           "layers": 7,
           "marker": {
             "marker_id": "mk-demo-001-b1",
-            "length_mm": 9586.4,
-            "efficiency_pct": 81.5
+            "length_mm": 9678.3,
+            "efficiency_pct": 80.73
           }
         },
         {
@@ -90,25 +90,25 @@
           "layers": 1,
           "marker": {
             "marker_id": "mk-demo-001-b2",
-            "length_mm": 8084.9,
-            "efficiency_pct": 81.5
+            "length_mm": 8055.9,
+            "efficiency_pct": 81.79
           }
         }
       ],
-      "efficiency_pct": 81.5,
+      "efficiency_pct": 80.84,
       "cost": {
-        "fabric_m": "77.62",
-        "cost_rp": 3492900,
+        "fabric_m": "78.25",
+        "cost_rp": 3521250,
         "baseline_m": "81.25",
-        "saved_m": "3.63",
-        "saved_rp": 163350
+        "saved_m": "3.00",
+        "saved_rp": 135000
       },
       "approval": {
         "approval_id": "apv-demo-g1-b",
         "gate": "G1",
         "tool": "lock_marker",
         "target_id": "opsi-demo-001-b",
-        "payload_hash": "290578124c563a67e2b5f422065f788aec636d9acef0910452ab69edbb65e40e"
+        "payload_hash": "eab74b95f01432da0a3f3baf083df22cfaea9f67198c5e3416e798dbe8f5586c"
       }
     },
     {
@@ -125,8 +125,8 @@
           "layers": 10,
           "marker": {
             "marker_id": "mk-demo-001-c1",
-            "length_mm": 6676.9,
-            "efficiency_pct": 81.5
+            "length_mm": 6700.4,
+            "efficiency_pct": 81.21
           }
         },
         {
@@ -137,25 +137,25 @@
           "layers": 5,
           "marker": {
             "marker_id": "mk-demo-001-c2",
-            "length_mm": 1715.8,
-            "efficiency_pct": 80.0
+            "length_mm": 1688.5,
+            "efficiency_pct": 81.3
           }
         }
       ],
-      "efficiency_pct": 81.33,
+      "efficiency_pct": 81.22,
       "cost": {
-        "fabric_m": "77.92",
-        "cost_rp": 3506400,
+        "fabric_m": "78.02",
+        "cost_rp": 3510900,
         "baseline_m": "81.25",
-        "saved_m": "3.33",
-        "saved_rp": 149850
+        "saved_m": "3.23",
+        "saved_rp": 145350
       },
       "approval": {
         "approval_id": "apv-demo-g1-c",
         "gate": "G1",
         "tool": "lock_marker",
         "target_id": "opsi-demo-001-c",
-        "payload_hash": "632a028b38e5bcc9e12464c4d43383936225c165201b8ff820cb3477df03e9a9"
+        "payload_hash": "8d536fb258e8d3b85235c1108aaf2f92d545386e8983288ed578a38d5ba85e50"
       }
     }
   ],
@@ -183,8 +183,8 @@
             "layers": 20,
             "marker": {
               "marker_id": "mk-demo-001-r11",
-              "length_mm": 3053.8,
-              "efficiency_pct": 80.0
+              "length_mm": 2981.8,
+              "efficiency_pct": 81.93
             }
           },
           {
@@ -196,25 +196,25 @@
             "layers": 5,
             "marker": {
               "marker_id": "mk-demo-001-r12",
-              "length_mm": 3104.6,
-              "efficiency_pct": 80.0
+              "length_mm": 3038.7,
+              "efficiency_pct": 81.73
             }
           }
         ],
-        "efficiency_pct": 80.0,
+        "efficiency_pct": 81.89,
         "cost": {
-          "fabric_m": "79.42",
-          "cost_rp": 3573900,
+          "fabric_m": "77.59",
+          "cost_rp": 3491550,
           "baseline_m": "81.25",
-          "saved_m": "1.83",
-          "saved_rp": 82350
+          "saved_m": "3.66",
+          "saved_rp": 164700
         },
         "approval": {
           "approval_id": "apv-demo-g1-r1",
           "gate": "G1",
           "tool": "lock_marker",
           "target_id": "opsi-demo-001-r1",
-          "payload_hash": "810f2eb14afd1d224c4519eb7cb8f06f7b1b177bbaeb042b7f0e12e769a58d66"
+          "payload_hash": "23e8bb35b51178605b094281a77d4348c54d6c65a36c18b54b2d6836d56905f9"
         }
       }
     },
@@ -238,8 +238,8 @@
             "layers": 10,
             "marker": {
               "marker_id": "mk-demo-001-r21",
-              "length_mm": 7119.1,
-              "efficiency_pct": 82.7
+              "length_mm": 7144.6,
+              "efficiency_pct": 82.41
             }
           },
           {
@@ -249,25 +249,25 @@
             "layers": 5,
             "marker": {
               "marker_id": "mk-demo-001-r22",
-              "length_mm": 639.7,
-              "efficiency_pct": 75.2
+              "length_mm": 742.3,
+              "efficiency_pct": 64.8
             }
           }
         ],
-        "efficiency_pct": 82.38,
+        "efficiency_pct": 81.54,
         "cost": {
-          "fabric_m": "76.94",
-          "cost_rp": 3462300,
+          "fabric_m": "77.73",
+          "cost_rp": 3497850,
           "baseline_m": "81.25",
-          "saved_m": "4.31",
-          "saved_rp": 193950
+          "saved_m": "3.52",
+          "saved_rp": 158400
         },
         "approval": {
           "approval_id": "apv-demo-g1-r2",
           "gate": "G1",
           "tool": "lock_marker",
           "target_id": "opsi-demo-001-r2",
-          "payload_hash": "b63340e6808f7052215b17c2d06cb4905cb75529226417babc79da54214e22f5"
+          "payload_hash": "709a9e5629e2c0e9cf7ec856b02407f78561d1328348c4b44130b0500e62b97b"
         }
       }
     }
