@@ -16,11 +16,11 @@ from ezdxf import units
 from reportlab.lib.pagesizes import A0, A3, A4, landscape
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 PAPERS = {"A4": landscape(A4), "A3": landscape(A3), "A0": landscape(A0)}
 MARGIN_MM = 10      # di luar area cetak kebanyakan printer
-LABEL_MM = 30       # tinggi teks nama potongan pada SVG/DXF/PDF
+LABEL_MM = 30       # tinggi teks maksimal untuk nama potongan
 CALIBRATION_MM = 100
 
 
@@ -28,6 +28,19 @@ def _label_point(points) -> tuple[float, float]:
     """Titik yang pasti berada di dalam potongan, juga untuk bentuk cekung."""
     p = Polygon(points).representative_point()
     return p.x, p.y
+
+
+def _label_height(points, text: str) -> float:
+    """Tinggi teks terbesar (maksimal LABEL_MM) yang masih muat di dalam potongan."""
+    shape = Polygon(points)
+    x, y = _label_point(points)
+    height = LABEL_MM
+    while height > 5:
+        half_w, half_h = 0.3 * height * len(text), 0.5 * height
+        if shape.contains(box(x - half_w, y - half_h, x + half_w, y + half_h)):
+            break
+        height -= 1
+    return height
 
 
 def _check(marker: dict) -> None:
@@ -48,9 +61,10 @@ def export_svg(marker: dict) -> str:
     for p in marker["placements"]:
         points = " ".join(f"{x},{y}" for x, y in p["points"])
         x, y = _label_point(p["points"])
+        size = _label_height(p["points"], p["piece_id"])
         parts.append(f'<polygon points="{points}" fill="none" stroke="black" stroke-width="1"/>')
-        parts.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{LABEL_MM}" '
-                    f'text-anchor="middle">{p["piece_id"]}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" '
+                    f'text-anchor="middle" dominant-baseline="central">{p["piece_id"]}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -72,8 +86,9 @@ def export_dxf(marker: dict) -> str:
             points = points[:-1]
         msp.add_lwpolyline(points, close=True, dxfattribs={"layer": "POTONG"})
         x, y = _label_point(points)
-        msp.add_text(p["piece_id"], height=LABEL_MM, dxfattribs={"layer": "LABEL"}).set_placement(
-            (x, y), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+        text = msp.add_text(p["piece_id"], height=_label_height(points, p["piece_id"]),
+                            dxfattribs={"layer": "LABEL"})
+        text.set_placement((x, y), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     stream = io.StringIO()
     doc.write(stream)
     return stream.getvalue()
@@ -90,13 +105,14 @@ def tile_grid(marker: dict, paper: str = "A4") -> tuple[int, int, float, float]:
             math.ceil(marker["fabric_width_mm"] / tile_h), tile_w, tile_h)
 
 
-def _cover(c, marker, paper, cols, rows, page_h):
+def _cover(c, marker, paper, cols, rows, page_h, title):
     """Halaman 1: petunjuk, kotak kalibrasi, dan denah susunan ubin."""
     top = page_h / mm
     c.setFont("Helvetica-Bold", 14)
     c.drawString(15 * mm, (top - 15) * mm, "Marker skala 1:1")
     c.setFont("Helvetica", 10)
     lines = [
+        title,
         f"Panjang {marker['length_mm']:.1f} mm, lebar kain {marker['fabric_width_mm']:.0f} mm",
         f"{len(marker['placements'])} potongan, {cols} kolom x {rows} baris = {cols * rows} lembar {paper}",
         "Cetak dengan skala 100% (Actual size), bukan Fit to page.",
@@ -109,22 +125,24 @@ def _cover(c, marker, paper, cols, rows, page_h):
     c.drawCentredString(65 * mm, 70 * mm, "10 cm x 10 cm")
 
     cell = min(140 / cols, 90 / rows)  # denah dalam mm
-    c.setFont("Helvetica", min(7, cell * 1.0))
+    c.setFont("Helvetica", min(7, cell * 1.4))
+    for col in range(cols):  # nomor kolom di atas denah
+        c.drawCentredString((135 + (col + 0.5) * cell) * mm, (21 + rows * cell) * mm, str(col + 1))
+    for r in range(rows):  # nomor baris di kiri denah
+        c.drawRightString(134 * mm, (20 + (rows - r - 0.5) * cell - 1) * mm, str(r + 1))
     for r in range(rows):
         for col in range(cols):
             x, y = 135 + col * cell, 20 + (rows - 1 - r) * cell
             c.rect(x * mm, y * mm, cell * mm, cell * mm)
-            if cell >= 6:
-                c.drawCentredString((x + cell / 2) * mm, (y + cell / 2 - 1) * mm, f"{r + 1}.{col + 1}")
 
 
-def export_pdf(marker: dict, paper: str = "A4") -> bytes:
+def export_pdf(marker: dict, paper: str = "A4", title: str = "Marker") -> bytes:
     _check(marker)
     cols, rows, tile_w, tile_h = tile_grid(marker, paper)
     page = PAPERS[paper]
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=page, pageCompression=1)
-    _cover(c, marker, paper, cols, rows, page[1])
+    _cover(c, marker, paper, cols, rows, page[1], title)
     c.showPage()
 
     shapes = [(p, Polygon(p["points"])) for p in marker["placements"]]
@@ -143,7 +161,6 @@ def export_pdf(marker: dict, paper: str = "A4") -> bytes:
             left, top = pt(0, 0)
             right, bottom = pt(marker["length_mm"], marker["fabric_width_mm"])
             c.rect(left, bottom, right - left, top - bottom)  # tepi kain
-            c.setFont("Helvetica", LABEL_MM * mm)
             for p, shape in shapes:
                 minx, miny, maxx, maxy = shape.bounds
                 if maxx < x0 or minx > x0 + tile_w or maxy < y0 or miny > y0 + tile_h:
@@ -154,7 +171,10 @@ def export_pdf(marker: dict, paper: str = "A4") -> bytes:
                     path.lineTo(*pt(*point))
                 path.close()
                 c.drawPath(path)
-                c.drawCentredString(*pt(*_label_point(p["points"])), p["piece_id"])
+                size = _label_height(p["points"], p["piece_id"])
+                x, y = _label_point(p["points"])
+                c.setFont("Helvetica", size * mm)
+                c.drawCentredString(*pt(x, y + size * 0.35), p["piece_id"])
             c.restoreState()
 
             c.setDash(2, 2)
@@ -162,19 +182,21 @@ def export_pdf(marker: dict, paper: str = "A4") -> bytes:
             c.setDash()
             c.setFont("Helvetica", 8)
             c.drawString(MARGIN_MM * mm, 4 * mm,
-                        f"Baris {r + 1} dari {rows}, kolom {col + 1} dari {cols}")
+                        f"{title} | Baris {r + 1} dari {rows}, kolom {col + 1} dari {cols}")
             c.showPage()
     c.save()
     return buffer.getvalue()
 
 
-def export_marker(marker: dict, out_dir: str | Path, name: str, paper: str = "A4") -> dict[str, Path]:
+def export_marker(
+    marker: dict, out_dir: str | Path, name: str, paper: str = "A4", note: str = ""
+) -> dict[str, Path]:
     """Menulis ketiga format dan mengembalikan lokasinya."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
         raise ValueError("Nama file hanya boleh huruf, angka, _ dan -")
     contents = {
         "svg": export_svg(marker).encode(),
-        "pdf": export_pdf(marker, paper),
+        "pdf": export_pdf(marker, paper, f"{name} {note}".strip()),
         "dxf": export_dxf(marker).encode(),
     }
     out = Path(out_dir)

@@ -22,7 +22,7 @@ def main() -> int:
         return 1
     cols, rows, _, _ = tile_grid(r["marker"], paper)
     print(f"Marker {r['marker']['length_mm']} mm, {cols * rows} lembar {paper} + 1 sampul")
-    for path in export_marker(r["marker"], "hasil_export", job_id, paper).values():
+    for path in export_marker(r["marker"], "hasil_export", job_id, paper, "kaos S1 M1").values():
         print(path.resolve())
     return 0
 
