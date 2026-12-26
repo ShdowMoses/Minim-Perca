@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import {
   AgentSteps,
@@ -255,6 +256,12 @@ function PoApprovalCard({
           <div className="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-900">
             <p className="font-medium">Pesanan terkirim ke pemasok tiruan.</p>
             <p className="mt-1 text-xs">Persetujuan ini sudah dipakai dan tidak bisa dipakai lagi.</p>
+            <Link
+              href="/perca/catat"
+              className="mt-3 block rounded-md bg-neutral-900 px-4 py-3 text-center font-medium text-white hover:bg-neutral-700"
+            >
+              Selesai potong? Catat perca
+            </Link>
           </div>
         )}
       </div>

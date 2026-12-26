@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-export type StepStatus = "selesai" | "jalan" | "menunggu" | "disetujui" | "ditolak" | "diganti";
+export type StepStatus = "selesai" | "jalan" | "menunggu" | "disetujui" | "ditolak" | "diganti" | "gagal";
 export type Step = { tool: string; text: string; status: StepStatus };
 export type Notice = { tone: "info" | "warning"; text: string };
 
@@ -83,6 +83,7 @@ const PILL: Record<string, { text: string; className: string }> = {
   pending: { text: "Menunggu kamu", className: "bg-amber-50 text-amber-700" },
   approved: { text: "Disetujui", className: "bg-green-50 text-green-700" },
   sent: { text: "Terkirim", className: "bg-green-50 text-green-700" },
+  published: { text: "Tayang", className: "bg-green-50 text-green-700" },
   rejected: { text: "Ditolak", className: "bg-red-50 text-red-700" },
   jalan: { text: "Agen bekerja", className: "bg-blue-50 text-blue-700" },
 };
@@ -99,6 +100,7 @@ export function AgentSteps({ steps }: { steps: Step[] }) {
     jalan: "bg-blue-50 text-blue-700",
     menunggu: "bg-amber-50 text-amber-700",
     ditolak: "bg-red-50 text-red-700",
+    gagal: "bg-red-50 text-red-700",
     diganti: "bg-neutral-100 text-neutral-600",
   };
   return (
