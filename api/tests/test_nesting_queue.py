@@ -32,6 +32,7 @@ def test_job_diantrekan(antrean):
 @pytest.mark.parametrize("kw", [
     {"rotations": (0, 90)}, {"fabric_width_cm": 40}, {"time_limit_s": 301},
     {"ratio": {"M": 0}}, {"lay_id": "../x"},
+    {"ratio": {"S": 1, "M": -3}}, {"ratio": {"XXL": 1}, "fabric_width_cm": 50},
 ])
 def test_masukan_ditolak(antrean, kw):
     args = dict(lay_id="lay1", style="kaos", ratio={"M": 1},

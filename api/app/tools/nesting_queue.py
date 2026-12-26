@@ -13,6 +13,7 @@ from app.config import settings
 from app.tools.get_pattern_set import get_pattern_set
 from app.tools.pattern_adapter import to_nesting_pieces
 
+EDGE_MARGIN_MM = 10  # jarak dari tepi kain, sama di kiri dan kanan
 TASK_NAME = "nesting.run"  # harus sama dengan worker/app/tasks.py
 
 celery_app = Celery("nesting", broker=settings.redis_url, backend=settings.redis_url)
@@ -40,9 +41,18 @@ def run_nesting(
         raise ValueError("Batas waktu harus 1-300 detik")
     if max_marker_len_m <= 0 or not 0 <= spacing_mm <= 50:
         raise ValueError("Panjang meja atau jarak antarpotongan tidak valid")
+    if any(not isinstance(n, int) or n < 0 for n in ratio.values()):
+        raise ValueError("Rasio harus bilangan bulat 0 atau lebih")
     sets = {size: n for size, n in ratio.items() if n > 0}
     if not sets:
         raise ValueError("Rasio ukuran kosong")
+
+    pieces = to_nesting_pieces(get_pattern_set(style, list(sets)).pieces, sets)
+    usable_mm = fabric_width_cm * 10 - 2 * EDGE_MARGIN_MM
+    for piece in pieces:
+        ys = [y for _, y in piece["points"]]
+        if max(ys) - min(ys) > usable_mm:
+            raise ValueError(f"Potongan {piece['piece_id']} lebih lebar dari kain")
 
     job_id = f"{lay_id}-{uuid.uuid4().hex[:8]}"
     payload = {
@@ -50,8 +60,9 @@ def run_nesting(
         "fabric_width_mm": fabric_width_cm * 10,
         "max_marker_length_mm": max_marker_len_m * 1000,
         "spacing_mm": spacing_mm,
+        "edge_margin_mm": EDGE_MARGIN_MM,
         "time_limit_s": time_limit_s,
-        "pieces": to_nesting_pieces(get_pattern_set(style, list(sets)).pieces, sets),
+        "pieces": pieces,
     }
     # Catat dulu, supaya job_id yang tidak dikenal bisa dibedakan dari yang masih antre.
     celery_app.backend.store_result(job_id, {"time_limit_s": time_limit_s}, "QUEUED")
