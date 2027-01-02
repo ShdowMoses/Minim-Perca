@@ -1,5 +1,5 @@
-// Lay dan FabricCost mengikuti api/app/schemas/plan.py. Marker dan approval masih bentuk
-// sementara sampai run_nesting (Sandi) dan API approvals (Annisa) tersambung.
+// Lay dan FabricCost mengikuti api/app/schemas/plan.py. MOCK_PLAN hanya untuk rencana contoh;
+// rencana dari agen ada di lib/agent.ts.
 import fixture from "./fixtures/production-plan.json";
 import type { PatternTemplateId, Size } from "./order-draft";
 
@@ -19,9 +19,9 @@ export type Lay = {
 export type FabricCost = {
   fabric_m: string;
   cost_rp: number;
-  baseline_m: string;
-  saved_m: string;
-  saved_rp: number;
+  baseline_m: string | null;
+  saved_m: string | null;
+  saved_rp: number | null;
 };
 
 export type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -42,6 +42,8 @@ export type PlanOption = {
   cost: FabricCost;
   approval: ApprovalRequest;
 };
+
+export type PlanView = Pick<PlanOption, "id" | "title" | "lays" | "efficiency_pct" | "cost">;
 
 export type RejectCode = "too_long" | "wasteful" | "too_many_lays";
 

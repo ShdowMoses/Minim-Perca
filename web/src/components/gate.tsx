@@ -55,6 +55,7 @@ export function RejectForm({
         value={reason}
         onChange={(e) => setReason(e.target.value)}
         rows={2}
+        maxLength={500}
         placeholder="Atau tulis alasan untuk agen"
         className="mt-2 w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
       />

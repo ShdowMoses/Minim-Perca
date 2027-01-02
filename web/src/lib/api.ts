@@ -1,6 +1,6 @@
 import type { OrderDraft } from "@/lib/order-draft";
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 const PARSE_TIMEOUT_MS = 60_000;
 
 // Sama dengan batas di api/app/tools/parse_order.py
