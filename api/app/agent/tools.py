@@ -7,21 +7,26 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
+from app.db import approvals, purchasing
 from app.schemas.order import SizeQty
 from app.schemas.plan import LayResult
 from app.tools import nesting_queue
 from app.tools.calc_fabric_cost import calc_fabric_cost, manual_baseline_m
 from app.tools.get_pattern_set import get_pattern_set
+from app.tools.marker_export import tile_grid
+from app.tools.parse_order import WIB
 from app.tools.plan_lays import plan_lays
+from app.tools.purchase_order import draft_purchase_order, send_purchase_order
 
 STALL_S = 120  # tidak ada kemajuan selama ini = worker dianggap mati
 POLL_S = 1.0
+MAX_NESTING_S = 30  # per marker, supaya pemilik tidak menunggu terlalu lama
 DEFAULT_CONSUMPTION_M = {"kaos": 0.65}  # contoh pembanding manual untuk data demo
 
 
@@ -53,19 +58,26 @@ class PlanArgs(Args):
 class NestArgs(Args):
     option_ids: list[Literal["A", "B", "C"]] | None = Field(default=None, description="Kosong = semua opsi")
     time_limit_s: int | None = Field(
-        default=None, ge=5, le=120, description="Detik per marker. Naikkan kalau pemilik minta lebih hemat kain")
+        default=None, description="Detik per marker. Kosongkan. Isi hanya setelah pemilik menolak karena kain boros")
 
 
 class ApprovalArgs(Args):
-    kind: Literal["marker"] = "marker"
-    target_id: str = Field(description="target_id opsi yang kamu rekomendasikan")
+    kind: Literal["marker", "po"] = Field(
+        default="marker", description="marker untuk memotong, po untuk membeli kain")
+    target_id: str = Field(description="target_id opsi yang kamu rekomendasikan, atau po_id draf pesanan")
     summary: str = Field(min_length=1, max_length=800, description=(
         "Alasan rekomendasi untuk pemilik, 1-3 kalimat bahasa sehari-hari. Pakai angka dari tool saja"))
 
 
-class LockArgs(Args):
-    target_id: str
+class GatedArgs(Args):
+    target_id: str = Field(description="Sama dengan target_id yang disetujui")
     approval_id: str = Field(description="approval_id yang sudah disetujui pemilik")
+
+
+class DraftArgs(Args):
+    supplier_id: str = Field(description="id dari list_suppliers")
+    meters: int | None = Field(default=None, description="Isi hanya kalau pemilik menyebut jumlah. Kosong = kebutuhan")
+    needed_by: date | None = Field(default=None, description="Isi hanya kalau pemilik menyebut tanggal kain tiba")
 
 
 @dataclass(frozen=True)
@@ -101,10 +113,6 @@ def option_payload(state: dict, option: dict) -> dict:
     return {"order": state["order"], "params": state["params"], "cost": option["cost"],
             "lays": [{"ratio": l["ratio"], "layers": l["layers"], "marker": state["markers"][l["job_id"]]}
                      for l in option["lays"]]}
-
-
-def ready_options(state: dict) -> list[dict]:
-    return [o for o in state.get("options") or [] if o.get("cost")]
 
 
 def _editable(state: dict) -> None:
@@ -158,7 +166,9 @@ def _nest(state, args: NestArgs):
     version = state["version"]
     if any(l["job_id"] for o in chosen for l in o["lays"]):
         version += 1  # isi marker berubah, jadi target_id ikut baru
-    limit = args.time_limit_s or settings.nesting_time_limit_s
+    limit = settings.nesting_time_limit_s
+    if args.time_limit_s and approvals.rejected_targets(state["run_id"]):
+        limit = min(max(args.time_limit_s, limit), MAX_NESTING_S)  # lebih lama hanya setelah ditolak pemilik
     jobs: dict[str, str] = {}
     for option in chosen:
         option.update(target_id=f"v{version}-{option['id']}", cost=None, efficiency_pct=None, error=None)
@@ -231,15 +241,82 @@ def _cost(state, args):
     return {"opsi": rows, "catatan": "saved_m negatif berarti lebih boros dari cara manual"}, {"options": options}
 
 
-def _lock(state, args: LockArgs):
-    option = find_option(state, args.target_id)
+def _lock(state, args: GatedArgs):
+    option, prints = find_option(state, args.target_id), []
+    for i, lay in enumerate(option["lays"], 1):
+        marker = state["markers"][lay["job_id"]]
+        ratio = " ".join(f"{s}{n}" for s, n in lay["ratio"].items())
+        title = f"{state['order'].get('customer_label') or 'Pesanan'} - Hamparan {i} - {ratio} - {lay['layers']} lapis"
+        token = purchasing.save_locked_marker(state["run_id"], args.approval_id, i, title, marker)
+        sheets = {paper: cols * rows for paper in ("A4", "A3", "A0")
+                  for cols, rows, *_ in [tile_grid(marker, paper)]}
+        prints.append({"title": title, "marker_id": lay["job_id"], "pdf_sheets": sheets,
+                       **{ext: f"/print/{token}.{ext}" for ext in ("pdf", "svg", "dxf")}})
     locked = {"target_id": option["target_id"], "option_id": option["id"], "approval_id": args.approval_id,
               "marker_ids": list(dict.fromkeys(l["job_id"] for l in option["lays"])),
-              "locked_at": datetime.now(UTC).isoformat()}
-    return {"terkunci": option["target_id"], "jumlah_marker": len(locked["marker_ids"])}, {"locked": locked}
+              "locked_at": datetime.now(UTC).isoformat(), "prints": prints}
+    return ({"terkunci": option["target_id"], "tautan_cetak": len(prints), "kebutuhan_kain_m": option["cost"]["fabric_m"]},
+            {"locked": locked, "nudges": 0})
 
 
-def _lock_payload(state, args: LockArgs):
+def _suppliers(state, args):
+    if not state.get("locked"):
+        raise ToolError("Kunci marker dulu sebelum mencari pemasok")
+    rows = purchasing.find_suppliers(state["order"]["fabric_type"], state["order"]["fabric_width_cm"])
+    if not rows:
+        return {"pemasok": [], "catatan": "Tidak ada pemasok untuk bahan dan lebar ini. Sampaikan ke pemilik"}, {
+            "po_status": "none"}
+    return {"pemasok": [{"supplier_id": r["id"], "nama": r["name"], "harga_per_m": r["price_per_m"],
+                         "langganan": r["is_regular"]} for r in rows],
+            "catatan": "Pilih yang langganan, kecuali pemilik minta yang lain"}, {}
+
+
+def _draft(state, args: DraftArgs):
+    if not state.get("locked"):
+        raise ToolError("Kunci marker dulu sebelum menyusun pesanan")
+    if state.get("po_status") == "sent":
+        raise ToolError("Pesanan kain sudah terkirim")
+    if not state.get("po_id"):
+        args.meters = args.needed_by = None  # draf pertama dihitung kode, bukan ditebak LLM
+    option = find_option(state, state["locked"]["target_id"])
+    po = draft_purchase_order(state["run_id"], state["order"], option["cost"]["fabric_m"], args.supplier_id,
+                              args.meters, args.needed_by, datetime.now(WIB).date())
+    result = {"po_id": po["id"], "pemasok": po["supplier_name"], "meter": po["meters"],
+              "harga_per_m": po["price_per_m"], "total_rp": po["total_rp"], "kain_tiba": po["needed_by"]}
+    if po["meters"] < po["required_m"]:
+        result["peringatan"] = f"Kurang dari kebutuhan {po['required_m']} m. Sampaikan ke pemilik"
+    return result, {"po_id": po["id"], "po_status": "draft"}
+
+
+def _po_payload(state, args):
+    """Dibaca ulang dari tabel, jadi perubahan setelah disetujui pasti ketahuan (BR-02)."""
+    if not state.get("po_id") or args.target_id != state["po_id"]:
+        raise ToolError(f"Draf yang berlaku adalah {state.get('po_id') or 'belum ada'}")
+    po = purchasing.get_po(state["po_id"])
+    return {f: po[f] for f in purchasing.PO_FIELDS}
+
+
+def _send(state, args: GatedArgs):
+    po = send_purchase_order(args.target_id)
+    return {"terkirim": po["id"], "pemasok": po["supplier_name"], "nomor_dari_pemasok": po["supplier_ref"]}, {
+        "po_status": "sent"}
+
+
+def approval_targets(state: dict, args: ApprovalArgs, rejected: set[str]) -> dict[str, str]:
+    """Isi yang dimintakan persetujuan: {target_id: payload_hash}."""
+    if args.target_id in rejected:
+        raise ToolError("Sudah ditolak pemilik. Ubah dulu sesuai alasannya, lalu minta persetujuan lagi")
+    if args.kind == "po":
+        return {args.target_id: approvals.payload_hash(_po_payload(state, args))}
+    _editable(state)
+    if not find_option(state, args.target_id)["cost"]:
+        raise ToolError("Opsi ini belum dihitung. Selesaikan nesting dan calc_fabric_cost dulu")
+    # Opsi lain yang sudah siap ikut dibuka, supaya pemilik bisa langsung memilihnya.
+    return {o["target_id"]: approvals.payload_hash(option_payload(state, o))
+            for o in state["options"] if o["cost"] and o["target_id"] not in rejected}
+
+
+def _lock_payload(state, args: GatedArgs):
     _editable(state)
     option = find_option(state, args.target_id)
     if not option["cost"]:
@@ -261,8 +338,18 @@ TOOLS = {t.name: t for t in (
     Tool("calc_fabric_cost", "Menghitung kain dan biaya",
          "Menghitung kebutuhan kain, biaya, dan selisih dengan cara manual untuk semua opsi.", NoArgs, _cost),
     Tool("request_approval", "Meminta persetujuan pemilik",
-         "Meminta keputusan pemilik dan berhenti sampai dijawab. Wajib sebelum lock_marker.", ApprovalArgs),
+         "Meminta keputusan pemilik dan berhenti sampai dijawab. Wajib sebelum lock_marker dan "
+         "send_purchase_order.", ApprovalArgs),
     Tool("lock_marker", "Mengunci marker",
-         "Mengunci marker untuk dipotong. Server menolak tanpa persetujuan yang sah.",
-         LockArgs, _lock, gate="marker", payload=_lock_payload),
+         "Mengunci marker untuk dipotong dan membuat tautan cetak. Server menolak tanpa persetujuan yang sah.",
+         GatedArgs, _lock, gate="marker", payload=_lock_payload),
+    Tool("list_suppliers", "Mencari pemasok dan harga",
+         "Daftar pemasok yang menjual kain pesanan ini beserta harganya. Dipakai setelah marker terkunci.",
+         NoArgs, _suppliers),
+    Tool("draft_purchase_order", "Menyusun pesanan kain",
+         "Menyusun draf pesanan ke satu pemasok. Jumlah meter dan total dihitung otomatis. Menggantikan draf lama.",
+         DraftArgs, _draft),
+    Tool("send_purchase_order", "Mengirim pesanan ke pemasok",
+         "Mengirim draf pesanan ke pemasok. target_id = po_id. Server menolak tanpa persetujuan yang sah.",
+         GatedArgs, _send, gate="po", payload=_po_payload),
 )}

@@ -8,7 +8,8 @@ from app.schemas.order import OrderDraft
 class ProductionParams(BaseModel):
     """Parameter milik pemilik (FR-20). Nilai bawaan adalah contoh untuk demo."""
 
-    price_per_m: int = Field(default=45_000, gt=0, le=10_000_000)
+    price_per_m: int | None = Field(default=None, gt=0, le=10_000_000,
+                                    description="Kosong = harga pemasok langganan untuk kain ini")
     end_allowance_cm: float = Field(default=2, ge=0, le=50)
     buffer_pct: float = Field(default=3, ge=0, le=50)
     max_layers: int = Field(default=20, ge=1, le=200)
