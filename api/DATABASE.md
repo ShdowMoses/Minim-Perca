@@ -20,7 +20,7 @@ Untuk PostgreSQL lokal gunakan username tanpa akhiran proyek. Hanya koneksi loop
 
 ## Menjalankan layanan
 
-- `uvicorn app.main:app` membuka satu pool per proses FastAPI saat startup bila URL terisi. Konfigurasi salah atau pool yang gagal tersambung menggagalkan startup. Tanpa URL, parser lama tetap tersedia. `GET /health` memeriksa proses. `GET /ready` memeriksa koneksi, fungsi konteks dan RLS pesanan, dengan respons 503 jika belum siap.
+- `uvicorn app.main:app` membuka satu pool per proses FastAPI saat startup bila URL terisi. Konfigurasi salah atau pool yang gagal tersambung menggagalkan startup. `GET /health` memeriksa proses. `GET /ready` memeriksa koneksi, fungsi konteks dan RLS pesanan, dengan respons 503 jika belum siap.
 - `python -m app.coordinator` memeriksa koneksi koordinator dan menampilkan jumlah run tertunda lalu keluar. Perintah ini menggunakan environment atau, bila variabel tidak ada, `~/.minim-perca/coordinator.env`. Tidak memuat `api/.env`. Pengambilan dan pengiriman job outbox belum diaktifkan.
 - Setiap pool memiliki 1–4 koneksi. Hitung batas per replika dan proses. Pool menunggu koneksi maksimal 5 detik dengan antrean maksimal 16 peminta. Batas tunggu lock 3 detik dan batas per pernyataan 15 detik. Gunakan pool sinkron pada handler sinkron atau thread kerja.
 
@@ -28,8 +28,8 @@ Untuk PostgreSQL lokal gunakan username tanpa akhiran proyek. Hanya koneksi loop
 
 Pada handler FastAPI, gunakan `request.app.state.db.transaction(owner_id)` sebagai context manager.
 `owner_id` harus UUID dari klaim sub JWT yang sudah diverifikasi server. Jangan ambil dari payload klien.
-Untuk rute privat gunakan dependensi `VerifiedSubject`. Rute lama `POST /orders/parse` tetap
-terbuka untuk kompatibilitas. Koordinasikan proteksinya dengan frontend sebelum membuka akses publik.
+Untuk rute privat gunakan dependensi `VerifiedSubject`. Pemeriksaan owner memakai profil aktif
+di database. Lepaskan koneksi sebelum memanggil layanan eksternal.
 
 Pada proses koordinator gunakan `with coordinator_database() as jobs` sekali setelah fork.
 Ambil ID dari `jobs.pending_runs()` lalu gunakan `with jobs.transaction(run_id) as cur`
@@ -69,6 +69,39 @@ null bagi cutter. Respons membawa `Cache-Control: no-store` dan `X-Request-ID`.
 Respons gagal memuat `error.code`, `error.message`, `error.retryable` dan `request_id`.
 Jangan mencatat header Authorization, token, atau URL berkredensial.
 
+## Parsing pesanan dan batas permintaan
+
+`POST /orders/parse` memerlukan `Authorization: Bearer <access_token>` dari sesi Supabase.
+Frontend mengirim FormData dengan `text` dan/atau `photo` seperti sebelumnya. Jangan mengatur
+Content-Type multipart secara manual. Batasi teks sampai 5.000 karakter dan foto JPG/PNG
+sampai 10 MiB. Server membatasi total kiriman hingga 10 MiB + 64 KiB, termasuk pembungkus.
+Respons sukses tetap `OrderDraft`. Validasi formulir dan kegagalan parser tetap memakai `detail`.
+
+Setelah token terverifikasi, API memeriksa kuota, lalu role melalui RLS sebelum membaca formulir.
+Profil tidak aktif atau belum ada menghasilkan 403 PROFILE_REQUIRED, cutter mendapat 403 OWNER_REQUIRED.
+Tanpa token valid, respons 401. Unggahan berlebih mendapat 413.
+Untuk kesalahan akses dan kuota, frontend membaca `error.code` dan `error.message`.
+
+Gunakan `REDIS_URL` yang sama untuk seluruh replika API dalam satu lingkungan. Pisahkan Redis
+pengembangan dan produksi. Klien membutuhkan izin EVAL, INCR, PTTL dan PEXPIRE pada
+`mp:rate:v1:*`. Gunakan jaringan privat atau koneksi TLS terverifikasi. Identitas dalam
+nama kunci berbentuk digest SHA-256. Token tidak disimpan. Ketiga variabel berikut opsional.
+
+| Variabel | Default per 60 detik | Cakupan |
+| --- | ---: | --- |
+| RATE_PARSE_PER_MINUTE | 5 | Parsing per UUID |
+| RATE_ME_PER_MINUTE | 60 | Pembacaan profil per UUID |
+| RATE_AUTH_FAILURES_PER_MINUTE | 20 | Token hilang atau tidak valid per IP, gabungan kedua rute |
+
+Setiap jendela dimulai pada permintaan pertama. Penolakan tidak memperpanjang TTL.
+Permintaan dengan JWT valid tetap dihitung bila pemeriksaan profil atau isi pesanan gagal.
+Kegagalan autentikasi tidak mengurangi kuota akun. Alamat IP berasal dari ASGI. Saat memakai
+reverse proxy, percayai forwarded headers hanya dari alamat proxy yang dikenal.
+
+- 429 RATE_LIMITED menyertakan `Retry-After` dalam detik. Tunggu sebelum mencoba lagi.
+- 503 RATE_LIMIT_UNAVAILABLE berarti kuota gagal diperiksa. Kedua rute privat menolak
+  permintaan dan Gemini tidak dipanggil. Health dan readiness tetap mengikuti fungsi sebelumnya.
+
 ## CLI onboarding owner
 
 Pastikan UID ada di Auth, email terkonfirmasi, akun aktif dan belum memiliki profil.
@@ -99,10 +132,11 @@ UID duplikat atau tidak dikenal menggagalkan transaksi. Jangan memberikan hak op
 ## Regresi lokal
 
 Dari `api`, jalankan `python -m pytest -q` untuk uji biasa. Untuk menyertakan uji integrasi,
-gunakan Docker lokal dengan image `postgres:17-alpine` yang sudah tersedia, lalu di PowerShell jalankan
+gunakan Docker lokal dengan image `postgres:17-alpine` dan `redis:7-alpine`, lalu di PowerShell jalankan
 
 ```powershell
 $env:MP_TEST_POSTGRES = "1"
+$env:MP_TEST_REDIS = "1"
 python -m pytest -q
 ```
 
@@ -110,5 +144,6 @@ Pytest menonaktifkan dotenv aplikasi dan mengabaikan URL database host. Uji inte
 container sementara yang hanya memublikasikan port acak di 127.0.0.1. Fixture dan migrasi dijalankan
 melalui docker exec di container itu. Data sintetis disimpan pada tmpfs dan container dihentikan setelah uji.
 Suite menguji tanda tangan ES256 dengan kunci sintetis, respons JWKS simulasi, isolasi workshop
-dan run, akses cutter serta rollback onboarding. TLS Supavisor, login dan token Supabase
+dan run, akses cutter, rollback onboarding, kuota Redis paralel, kedaluwarsa serta parsing
+dengan Gemini tiruan. TLS Supavisor, login dan token Supabase
 yang sebenarnya memerlukan verifikasi terpisah.

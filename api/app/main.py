@@ -8,16 +8,19 @@ from app.auth.dependencies import ApiError, api_error_response
 from app.auth.jwt import TokenVerifier
 from app.config import settings
 from app.db.pool import ApiDatabase
+from app.rate_limit import RateLimiter
 from app.routers import health, me, orders
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Mode tanpa DB tetap mendukung /health dan /orders/parse.
+    # /health tetap tersedia tanpa DB. Rute privat membutuhkan DB dan Redis.
     db = ApiDatabase(settings.database_url) if settings.database_url else None
     verifier = TokenVerifier(settings.supabase_url) if settings.supabase_url else None
     if db and verifier:
         db.check_project(settings.supabase_url)
+    limiter = RateLimiter(settings.redis_url)
+    app.state.limiter = limiter
     app.state.verifier = verifier
     app.state.db = db
     try:
@@ -25,6 +28,8 @@ async def lifespan(app: FastAPI):
             await run_in_threadpool(db.open)
         yield
     finally:
+        app.state.limiter = None
+        await run_in_threadpool(limiter.close)
         app.state.verifier = None
         app.state.db = None
         if db is not None:
@@ -39,7 +44,7 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After"],
 )
 
 app.include_router(health.router)

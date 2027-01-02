@@ -18,6 +18,8 @@ from app.config import settings
 from app.coordinator import coordinator_database
 from app.db.pool import ApiDatabase, CoordinatorDatabase
 from app.main import app
+from app.routers import orders
+from app.schemas.order import OrderDraft
 
 pytestmark = pytest.mark.skipif(
     os.getenv("MP_TEST_POSTGRES") != "1", reason="Perlu image lokal postgres:17-alpine"
@@ -220,7 +222,7 @@ def test_coordinator_entrypoint(urls):
     assert urls[1].encode() not in result.stdout + result.stderr
 
 
-def test_authenticated_profile_isolation(urls, signing, monkeypatch):
+def test_authenticated_profile_isolation(urls, signing, monkeypatch, stub_limits):
     monkeypatch.setattr(settings, "database_url", urls[0])
     with TestClient(app) as client:
         def profile(uid):
@@ -252,7 +254,7 @@ def test_authenticated_profile_isolation(urls, signing, monkeypatch):
         assert app.state.db.ready()
 
 
-def test_operator_cli_and_atomic_rollback(urls, tmp_path, owner_data, signing, monkeypatch):
+def test_operator_cli_and_atomic_rollback(urls, tmp_path, owner_data, signing, monkeypatch, stub_limits):
     config = tmp_path / "operator.env"
     config.write_text(f"DATABASE_OPERATOR_URL={urls[2]}\n", encoding="utf-8")
     path = tmp_path / "owner.json"
@@ -296,3 +298,34 @@ def test_operator_cli_and_atomic_rollback(urls, tmp_path, owner_data, signing, m
         with psycopg.connect(url) as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("SET LOCAL ROLE mp_onboard")
+
+
+def test_parse_with_real_rls_and_redis(urls, redis_url, signing, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", urls[0])
+    monkeypatch.setattr(settings, "redis_url", redis_url)
+    calls = []
+
+    def parse(text, image):
+        calls.append(text)
+        return OrderDraft(fabric_type="Cotton")
+
+    monkeypatch.setattr(orders, "parse_order", parse)
+    with TestClient(app) as client:
+        def post(uid):
+            token = signing.sign(uid, override={"user_metadata": {"role": "owner", "user_id": str(A)}})
+            return client.post("/orders/parse", data={"text": "kaos"},
+                               headers={"Authorization": "Bearer " + token, "X-User-ID": str(A)})
+
+        for uid, code in [(CUTTER, "OWNER_REQUIRED"), (INACTIVE, "PROFILE_REQUIRED"),
+                          (uuid4(), "PROFILE_REQUIRED")]:
+            result = post(uid)
+            assert result.status_code == 403 and result.json()["error"]["code"] == code
+        assert not calls
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            results = list(workers.map(post, [A] * 10))
+        assert sorted(r.status_code for r in results) == [200] * 5 + [429] * 5
+        assert len(calls) == 5
+        assert post(B).status_code == 200
+        assert len(calls) == 6
+        assert client.get("/v1/me", headers={"Authorization": "Bearer " + signing.sign(A)}).status_code == 200
+        assert app.state.db.ready()

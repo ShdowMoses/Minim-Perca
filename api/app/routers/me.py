@@ -2,7 +2,8 @@ import psycopg
 from fastapi import APIRouter, Request, Response
 from psycopg.rows import dict_row
 
-from app.auth.dependencies import ApiError, VerifiedSubject, private_headers
+from app.auth.dependencies import ApiError, VerifiedSubject, enforce_limit, private_headers
+from app.config import settings
 from app.schemas.profile import Profile
 
 router = APIRouter(prefix="/v1", tags=["profile"])
@@ -10,8 +11,10 @@ router = APIRouter(prefix="/v1", tags=["profile"])
 
 @router.get("/me", responses={401: {"description": "Token diperlukan atau tidak valid"},
                               403: {"description": "Profil aktif diperlukan"},
-                              503: {"description": "Auth atau database belum tersedia"}})
+                              429: {"description": "Kuota pembacaan profil habis"},
+                              503: {"description": "Auth, database atau Redis belum tersedia"}})
 def me(request: Request, response: Response, subject: VerifiedSubject) -> Profile:
+    enforce_limit(request, "me", str(subject), settings.rate_me)
     db = getattr(request.app.state, "db", None)
     if db is None:
         raise ApiError(503, "DATABASE_UNAVAILABLE", "Database belum tersedia.")

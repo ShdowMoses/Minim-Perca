@@ -23,7 +23,7 @@ def bearer(token):
 
 
 @pytest.fixture
-def client(signing):
+def client(signing, stub_limits):
     with TestClient(app) as client:
         yield client
 
