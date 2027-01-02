@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { AgentError, saveLastRun, startRun } from "@/lib/agent";
 import { MAX_PHOTO_BYTES, MAX_TEXT_CHARS, ParseOrderError, parseOrder } from "@/lib/api";
 import {
   FABRIC_WIDTH_MAX_CM,
@@ -46,12 +48,17 @@ export function NewOrderForm() {
   const [error, setError] = useState<ParseOrderError | null>(null);
   const [unrecognized, setUnrecognized] = useState(false);
   const [askedWidth, setAskedWidth] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
       if (photoUrl) URL.revokeObjectURL(photoUrl);
     };
   }, [photoUrl]);
+
+  // Next menyimpan halaman ini saat pindah ke /rencana, jadi tombolnya harus siap lagi waktu kembali.
+  useEffect(() => () => setStarting(false), []);
 
   const resultRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -90,7 +97,21 @@ export function NewOrderForm() {
     }
   }
 
+  async function start(order: OrderDraft) {
+    setStartError(null);
+    setStarting(true);
+    try {
+      const runId = await startRun(order);
+      saveLastRun(runId);
+      router.push(`/rencana?run=${encodeURIComponent(runId)}`);
+    } catch (e) {
+      setStartError(e instanceof AgentError ? e.message : "Agen gagal dimulai, coba lagi");
+      setStarting(false);
+    }
+  }
+
   function reset() {
+    setStartError(null);
     setPhase("input");
     setDraft(null);
     setUnrecognized(false);
@@ -100,7 +121,7 @@ export function NewOrderForm() {
     <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="space-y-4">
         <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-800">
-          Pesanan dibaca AI, jadi periksa hasilnya. Halaman Rencana masih memakai pesanan contoh.
+          Pesanan dibaca AI, jadi periksa hasilnya sebelum agen menyusun rencana.
         </p>
 
         <section className={card}>
@@ -176,6 +197,10 @@ export function NewOrderForm() {
             onChange={(e) => setInstruction(e.target.value)}
             className={input}
           />
+          <p className="mt-1 text-xs text-neutral-500">
+            Instruksi ini belum diteruskan ke agen. Untuk mengubah rencana, tulis alasannya saat
+            menolak marker.
+          </p>
           <div className="mt-4 flex justify-end">
             {phase === "input" ? (
               <button
@@ -190,7 +215,7 @@ export function NewOrderForm() {
               <button
                 type="button"
                 onClick={reset}
-                disabled={phase === "reading"}
+                disabled={phase === "reading" || starting}
                 className="w-full rounded-md border border-neutral-300 px-4 py-2.5 text-sm hover:bg-neutral-100 disabled:opacity-50 sm:w-auto"
               >
                 Ubah pesanan
@@ -240,7 +265,9 @@ export function NewOrderForm() {
               source={source}
               unrecognized={unrecognized}
               onChange={setDraft}
-              onSubmit={() => router.push("/rencana")}
+              starting={starting}
+              startError={startError}
+              onSubmit={() => start(draft)}
             />
           </>
         )}
@@ -306,12 +333,16 @@ function DraftReview({
   draft,
   source,
   unrecognized,
+  starting,
+  startError,
   onChange,
   onSubmit,
 }: {
   draft: OrderDraft;
   source: Source;
   unrecognized: boolean;
+  starting: boolean;
+  startError: string | null;
   onChange: (d: OrderDraft) => void;
   onSubmit: () => void;
 }) {
@@ -521,11 +552,19 @@ function DraftReview({
       <button
         type="button"
         onClick={onSubmit}
-        disabled={!canSubmit}
+        disabled={!canSubmit || starting}
         className="mt-4 w-full rounded-md bg-neutral-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:bg-neutral-300"
       >
-        Lanjutkan perencanaan
+        {starting ? "Memulai agen…" : "Lanjutkan perencanaan"}
       </button>
+      {startError && (
+        <div role="alert" className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-800">
+          <p>{startError}</p>
+          <Link href="/rencana" className="mt-1 inline-block underline">
+            Lihat rencana contoh
+          </Link>
+        </div>
+      )}
     </section>
   );
 }
