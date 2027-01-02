@@ -9,6 +9,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+api/agent.db*
 
 # node / next
 node_modules/

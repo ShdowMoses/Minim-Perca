@@ -14,4 +14,6 @@ app.add_middleware(
 )
 
 app.include_router(health.router)
+from app.routers import agent, health, orders
+app.include_router(agent.router)
 app.include_router(orders.router)
