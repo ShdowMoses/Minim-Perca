@@ -14,6 +14,8 @@ class Settings:
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
         self.gemini_lite_model = os.getenv("GEMINI_LITE_MODEL", "gemini-3.1-flash-lite")
         self.redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        self.database_url = os.getenv("DATABASE_URL", "")
+        self.supabase_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
 
 
 settings = Settings()
