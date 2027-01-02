@@ -563,3 +563,255 @@ def test_workshop_redis_quotas(urls, redis_url, signing, monkeypatch):
         assert client.get(SUPPLIERS, headers=headers).status_code == 200
         assert client.get(SUPPLIERS, headers=headers).status_code == 429
         assert client.get(SUPPLIERS, headers=auth(signing, B)).status_code == 200
+
+
+# Alur produksi menggunakan PostgreSQL terisolasi, dua login runtime, dan JWT uji.
+ORDER_PATH = "/v1/orders"
+PRODUCTION_INPUT = dict(template_id="kaos", fabric_type="cotton", fabric_width_cm=180,
+                        needed_by="2099-10-02", size_qty={"S": 30, "M": 45, "L": 40, "XL": 10},
+                        customer_label="Demo produksi", stated_total=120)
+
+
+def test_order_correction_and_production(profile_client, signing, api, urls):
+    from app.agent.production import plan_run
+
+    client = profile_client
+    h = auth(signing, A, uuid4())
+    draft = {k: v for k, v in PRODUCTION_INPUT.items() if k != "fabric_width_cm"}
+    created = client.post(ORDER_PATH, headers=h, json=draft)
+    assert created.status_code == 201, created.text
+    first = created.json()
+    assert first["status"] == "draft" and first["version"] == 1
+    assert first["missing_fields"] == ["fabric_width_cm"] and first["total_mismatch"]
+    path = created.headers["location"]
+    assert client.get(path, headers=h).json() == first
+    assert client.get(path, headers=auth(signing, B)).status_code == 404
+    assert client.patch(path, headers=auth(signing, B), json={
+        "expected_version": 1, "confirm_total": True}).status_code == 404
+    assert client.post(ORDER_PATH, headers=h, json=PRODUCTION_INPUT).status_code == 409
+    start = path + "/runs"
+    k = auth(signing, A, uuid4())
+    res = client.post(start, headers=k, json={"expected_version": 1})
+    assert res.json()["error"]["code"] == "MISSING_FIELDS"
+    patch = client.patch(path, headers=h, json={"expected_version": 1, "fabric_width_cm": 180})
+    assert patch.status_code == 200, patch.text
+    assert patch.json()["version"] == 2 and patch.json()["status"] == "draft"
+    res = client.post(start, headers=k, json={"expected_version": 2})
+    assert res.json()["error"]["code"] == "TOTAL_CONFIRM_REQUIRED"
+    confirmed = client.patch(path, headers=h, json={"expected_version": 2, "confirm_total": True})
+    assert confirmed.status_code == 200, confirmed.text
+    data = confirmed.json()
+    assert data["total_confirmed"] and data["total_qty"] == 125 and data["size_qty"]["XXL"] == 0
+    assert data["version"] == 3 and data["status"] == "ready"
+    assert client.post(ORDER_PATH, headers=h, json=draft).json() == first
+    assert client.patch(path, headers=h, json={"expected_version": 2, "goal": "X"}).status_code == 409
+    body = {"expected_version": 3, "max_options": 1}
+    res = client.post(start, headers=k, json={**body, "supplier_id": str(uuid4())})
+    assert res.json()["error"]["code"] == "PRICE_REQUIRED"
+    queued = client.post(start, headers=k, json=body)
+    assert queued.status_code == 202, queued.text
+    rid = UUID(queued.json()["run_id"])
+    poll = queued.headers["location"]
+    assert client.get(poll, headers=auth(signing, B)).status_code == 404
+    assert client.get(poll, headers=h).json() == queued.json()
+    assert client.post(start, headers=auth(signing, A, uuid4()), json=body).status_code == 409
+    assert client.get(path, headers=h).json()["active_run_id"] == str(rid)
+    jobs = CoordinatorDatabase(urls[1])
+    jobs.open()
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(lambda _: plan_run(jobs, rid), range(2)))
+        assert sorted(outcomes) == ["skipped", "waiting_nesting"]
+        with jobs.transaction(rid) as cur:
+            cur.execute("SELECT count(*) FROM public.plan_options")
+            assert cur.fetchone() == (1,)
+            cur.execute("SELECT count(*) FROM public.delivery_outbox WHERE status='pending'")
+            count = cur.fetchone()[0]
+            assert count > 0
+            cur.execute("SELECT params FROM public.nesting_jobs")
+            for (params,) in cur.fetchall():
+                assert params["pieces"] and params["fabric_width_mm"] == 1800
+        state = client.get(poll, headers=h).json()
+        assert state["status"] == "waiting_nesting" and len(state["jobs"]) == count
+        assert state["last_event_id"] == 3 and not state["plan_available"]
+        assert client.post(start, headers=k, json=body).json() == queued.json()
+        assert client.post(start, headers=k, json={**body, "max_options": 2}).status_code == 409
+        # Tanpa perubahan isi, retry PATCH tidak boleh membatalkan produksi.
+        assert client.patch(path, headers=h, json={"expected_version": 3, "size_qty": data["size_qty"]}
+                            ).json()["status"] == "planning"
+        changed = client.patch(path, headers=h, json={
+            "expected_version": 3, "size_qty": {"M": 12, "XL": 15}, "customer_label": "Koreksi"})
+        assert changed.status_code == 200, changed.text
+        result = changed.json()
+        assert result["version"] == 4 and result["total_qty"] == 27 and not result["total_confirmed"]
+        assert result["status"] == "draft" and result["size_qty"]["S"] == 0
+        stale = client.get(poll, headers=h).json()
+        assert stale["status"] == "superseded"
+        assert all(j["status"] == "cancelled" for j in stale["jobs"])
+        assert plan_run(jobs, rid) == "skipped"
+        with jobs.transaction(rid) as cur:
+            cur.execute("SELECT count(*) FROM public.delivery_outbox WHERE status='cancelled'")
+            assert cur.fetchone() == (count,)
+    finally:
+        jobs.close()
+
+
+
+@pytest.mark.parametrize("uid", [CUTTER, INACTIVE, uuid4()])
+def test_production_owner_required(profile_client, signing, uid):
+    headers = auth(signing, uid, uuid4())
+    path = f"{ORDER_PATH}/{uuid4()}"
+    for method, route, payload in [
+        ("GET", ORDER_PATH, None), ("POST", ORDER_PATH, PRODUCTION_INPUT),
+        ("GET", path, None), ("PATCH", path, {"expected_version": 1, "confirm_total": True}),
+        ("POST", path + "/runs", {"expected_version": 1}), ("GET", f"/v1/runs/{uuid4()}", None),
+    ]:
+        result = profile_client.request(method, route, headers=headers, json=payload)
+        assert result.status_code == 403
+
+
+def test_production_races_and_scoped_keys(profile_client, signing):
+    client = profile_client
+    h = auth(signing, B, uuid4())
+    data = {**PRODUCTION_INPUT, "confirm_total": True}
+
+    def post(_):
+        return client.post(ORDER_PATH, headers=h, json=data)
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(post, range(2)))
+    assert {r.status_code for r in responses} <= {201, 202}
+    original = next(r for r in responses if r.status_code == 201)
+    assert all(r.status_code == 202 or r.json() == original.json() for r in responses)
+    assert original.json()["total_confirmed"] and original.json()["version"] == 1
+    path = original.headers["location"]
+    foreign = auth(signing, A, h["Idempotency-Key"])
+    other = client.post(ORDER_PATH, headers=foreign, json=data)
+    assert other.status_code == 201 and other.headers["location"] != path
+    assert client.post(path + "/runs", headers=foreign, json={"expected_version": 1}).status_code == 404
+    assert client.get(ORDER_PATH, headers=foreign, params={"cursor": original.json()["order_id"]}).status_code == 422
+
+    def change(n):
+        return client.patch(path, headers=h, json={"expected_version": 1, "stated_total": 125,
+                                                  "customer_label": f"Uji {n}"})
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(r.status_code for r in pool.map(change, range(2))) == [200, 409]
+    assert post(0).json() == original.json()
+    assert client.get(path, headers=h).json()["version"] == 2
+
+    def run(_):
+        return client.post(path + "/runs", headers=auth(signing, B, uuid4()), json={"expected_version": 2})
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(r.status_code for r in pool.map(run, range(2))) == [202, 409]
+    first = client.get(ORDER_PATH, headers=h, params={"limit": 1}).json()
+    assert first["items"][0]["order_id"] == original.json()["order_id"]
+    assert first["items"][0]["status"] == "planning"
+    assert client.post(ORDER_PATH, headers=auth(signing, B, uuid4()),
+                       json={"customer_label": "Kedua"}).status_code == 201
+    page = client.get(ORDER_PATH, headers=h, params={"limit": 1}).json()
+    assert page["next_cursor"]
+    second = client.get(ORDER_PATH, headers=h, params={"limit": 1, "cursor": page["next_cursor"]})
+    assert second.json()["items"] == first["items"]
+
+
+def test_production_failure_and_recovery(profile_client, signing, urls, monkeypatch):
+    from app.agent import production
+
+    client = profile_client
+    h = auth(signing, B, uuid4())
+    saved = client.post(ORDER_PATH, headers=h, json={**PRODUCTION_INPUT, "confirm_total": True})
+    path = saved.headers["location"]
+    started = client.post(path + "/runs", headers=h, json={"expected_version": 1})
+    rid = UUID(started.json()["run_id"])
+    poll = started.headers["location"]
+    monkeypatch.setenv("DATABASE_JOBS_URL", urls[1])
+    with coordinator_database() as db:
+        # Kesalahan tak terduga di tengah transaksi tidak meninggalkan opsi parsial.
+        def crash(*args):
+            raise RuntimeError("simulated interruption")
+
+        with monkeypatch.context() as ctx:
+            ctx.setattr(production, "_queue_option", crash)
+            with pytest.raises(RuntimeError):
+                production.plan_run(db, rid)
+        assert client.get(poll, headers=h).json() == started.json()
+
+        real_prepare = production._prepare
+
+        def short_table(snapshot, limit):
+            return real_prepare({**snapshot, "max_marker_len_m": 0.1}, limit)
+
+        with monkeypatch.context() as ctx:
+            ctx.setattr(production, "_prepare", short_table)
+            assert production.plan_run(db, rid) == "failed"
+        failed = client.get(poll, headers=h).json()
+        assert failed["error"] == "PLAN_INFEASIBLE" and failed["status"] == "failed"
+        assert client.get(path, headers=h).json()["status"] == "ready"
+        b = {"expected_version": 1, "parent_run_id": str(uuid4()), "reason_code": "retry"}
+        retry = auth(signing, B, uuid4())
+        assert client.post(path + "/runs", headers=retry, json=b).status_code == 404
+        b["parent_run_id"] = str(rid)
+        resumed = client.post(path + "/runs", headers=retry, json=b)
+        assert resumed.status_code == 202
+        def edit_during_geometry(snapshot, limit):
+            changed = client.patch(path, headers=h, json={"expected_version": 1, "size_qty": {"M": 125}})
+            assert changed.status_code == 200
+            return real_prepare(snapshot, limit)
+
+        monkeypatch.setattr(production, "_prepare", edit_during_geometry)
+        assert production.plan_run(db, UUID(resumed.json()["run_id"])) == "skipped"
+        stale = client.get(resumed.headers["location"], headers=h).json()
+        assert stale["status"] == "superseded" and not stale["jobs"]
+
+
+def test_production_parse_to_saved_order(urls, redis_url, signing, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", urls[0])
+    # Basis data logis terpisah dari uji yang sengaja menghabiskan kuota parse Owner A.
+    monkeypatch.setattr(settings, "redis_url", redis_url.rsplit("/", 1)[0] + "/2")
+    monkeypatch.setattr(settings, "rate_order_writes", 2)
+    monkeypatch.setattr(orders, "parse_order", lambda *_: OrderDraft(**PRODUCTION_INPUT))
+    with TestClient(app) as client:
+        h = auth(signing, A, uuid4())
+        parsed = client.post("/orders/parse", data={"text": "Pesanan contoh"}, headers=h)
+        assert parsed.status_code == 200
+        payload = parsed.json()
+        payload.pop("missing_fields")
+        payload.pop("warnings")
+        payload["confirm_total"] = True
+        saved = client.post(ORDER_PATH, headers=h, json=payload)
+        assert saved.status_code == 201
+        assert client.get(saved.headers["location"], headers=h).json() == saved.json()
+        assert client.post(ORDER_PATH, headers=h, json=payload).status_code == 201
+        assert client.post(ORDER_PATH, headers=h, json=payload).status_code == 429
+
+
+def test_production_no_fallback_target():
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "app.coordinator", "--plan-once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env={k: v for k, v in os.environ.items() if k != "DATABASE_JOBS_URL"},
+        capture_output=True, timeout=15)
+    assert result.returncode == 2 and b"DATABASE_JOBS_URL" in result.stderr
+
+
+def test_production_missing_pattern(profile_client, urls, signing, monkeypatch):
+    from app.agent import production
+
+    h = auth(signing, A, uuid4())
+    data = {**PRODUCTION_INPUT, "confirm_total": True}
+    saved = profile_client.post(ORDER_PATH, headers=h, json=data)
+    path = saved.headers["location"]
+    started = profile_client.post(path + "/runs", headers=h, json={"expected_version": 1})
+    rid = UUID(started.json()["run_id"])
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("private file path")
+
+    monkeypatch.setattr(production, "get_pattern_set", missing)
+    monkeypatch.setenv("DATABASE_JOBS_URL", urls[1])
+    with coordinator_database() as db:
+        assert production.plan_run(db, rid) == "failed"
+    result = profile_client.get(started.headers["location"], headers=h)
+    assert result.json()["error"] == "PATTERN_UNAVAILABLE" and "private file path" not in result.text

@@ -22,7 +22,7 @@ Untuk PostgreSQL lokal gunakan username tanpa akhiran proyek. Hanya koneksi loop
 ## Menjalankan layanan
 
 - `uvicorn app.main:app` membuka satu pool per proses FastAPI saat startup bila URL terisi. Konfigurasi salah atau pool yang gagal tersambung menggagalkan startup. `GET /health` memeriksa proses. `GET /ready` memeriksa koneksi, fungsi konteks dan RLS pesanan, dengan respons 503 jika belum siap.
-- `python -m app.coordinator` memeriksa koneksi koordinator dan menampilkan jumlah run tertunda lalu keluar. Perintah ini menggunakan environment atau, bila variabel tidak ada, `~/.minim-perca/coordinator.env`. Tidak memuat `api/.env`. Pengambilan dan pengiriman job outbox belum diaktifkan.
+- `python -m app.coordinator` memeriksa koneksi koordinator dan menampilkan jumlah run tertunda lalu keluar. Perintah ini menggunakan environment atau, bila variabel tidak ada, `~/.minim-perca/coordinator.env`. Tidak memuat `api/.env`. Gunakan mode pengiriman eksplisit bila worker sudah tersedia.
 - Setiap pool memiliki 1–4 koneksi. Hitung batas per replika dan proses. Pool menunggu koneksi maksimal 5 detik dengan antrean maksimal 16 peminta. Batas tunggu lock 3 detik dan batas per pernyataan 15 detik. Gunakan pool sinkron pada handler sinkron atau thread kerja.
 
 ## Transaksi
@@ -192,3 +192,144 @@ Suite menguji tanda tangan ES256 dengan kunci sintetis, respons JWKS simulasi, i
 dan run, akses cutter, rollback onboarding, kuota Redis paralel, kedaluwarsa serta parsing
 dengan Gemini tiruan. TLS Supavisor, login dan token Supabase
 yang sebenarnya memerlukan verifikasi terpisah.
+
+## Pesanan dan perencanaan produksi
+
+Semua rute berikut memakai Bearer JWT pemilik aktif. Simpan token di sesi, jauhkan
+dari URL dan log. Untuk dua POST di bawah /v1, kirim Idempotency-Key berupa UUID
+baru untuk setiap aksi. Saat koneksi terputus, ulangi body dan kunci yang sama
+(dalam 24 jam). Respons status processing dengan Retry-After berarti permintaan
+awal masih berjalan. Gunakan Location untuk membaca kondisi terbaru setelah replay.
+
+1. Panggil POST /orders/parse untuk membaca teks atau foto. Tampilkan warnings
+   dan missing_fields dari hasil ekstraksi sebelum meminta konfirmasi pemilik.
+   Parsing tidak menyimpan pesanan. Jangan meneruskan kedua field itu ke API tulis.
+2. Setelah pemilik memeriksa rincian, POST /v1/orders mengembalikan 201 dan
+   order_id. Contoh berikut memakai data sintetis, dengan total tertulis 120 dan
+   rincian 125 potong. Ganti tanggal dengan tenggat valid menurut WIB.
+
+```json
+{
+  "customer_label": "Contoh sekolah",
+  "template_id": "kaos",
+  "fabric_type": "cotton",
+  "fabric_width_cm": 180,
+  "needed_by": "2027-02-15",
+  "size_qty": {"S": 30, "M": 45, "L": 40, "XL": 10},
+  "stated_total": 120
+}
+```
+
+3. GET /v1/orders/{order_id} mengembalikan versi, missing_fields, total_qty,
+   total_mismatch dan total_confirmed. Tampilkan selisih dan minta keputusan.
+   Setelah pemilik memilih memakai rincian 125, kirim PATCH /v1/orders/{order_id}
+   dengan `{"expected_version":1,"confirm_total":true}`. Jika sudah dikonfirmasi
+   pada formulir awal, confirm_total dapat dikirim saat POST. Gunakan flag hanya
+   bila ada selisih. Saat mengoreksi, size_qty mengganti seluruh peta. Ukuran
+   yang absen menjadi nol. Perubahan isi membatalkan konfirmasi lama dan run
+   terkait. Baca versi hasil PATCH. Konflik versi mengharuskan muat ulang.
+4. GET /v1/orders menerima status, limit (1–100, default 20) dan cursor dari
+   next_cursor. Filter status mengikuti status pesanan, terpisah dari status run.
+5. Saat status ready, tindakan **Siapkan produksi** mengirim POST
+   /v1/orders/{order_id}/runs dengan `{"expected_version":2,"max_options":2}`.
+   Pakai versi aktual. goal, supplier_id dan parent_run_id opsional. reason_code
+   (retry, other_supplier, other_option) hanya berlaku dengan parent_run_id.
+   Hanya satu produksi aktif per pesanan. Trigger memilih harga sesuai bahan
+   dan lebar saat run dimulai. Jika PRICE_REQUIRED, lengkapi penawaran atau
+   perbaiki bahan dan lebar. Jangan mengirim harga dari browser.
+6. Respons 202 dengan run_id menunjuk GET /v1/runs/{run_id}. Poll setiap 2–3
+   detik saat aktif. Hentikan polling pada failed, superseded, cancelled atau
+   succeeded. Gunakan order_id dan run_id dari server ketika berpindah halaman.
+
+Kuota Redis per pemilik untuk rute ini menggunakan RATE_ORDER_READS_PER_MINUTE
+(default 120) dan RATE_ORDER_WRITES_PER_MINUTE (default 30). Batas JSON 16 KiB.
+Server menolak metadata internal, status, harga, dan identitas workshop dari klien.
+
+### Koordinator deterministik
+
+Perintah `python -m app.coordinator` tetap hanya memeriksa koneksi. Opsi
+`--plan-once` menulis ke database dan memerlukan DATABASE_JOBS_URL eksplisit
+milik mp_jobs_login. Gunakan hanya pada target uji yang dimaksud. Uji integrasi
+pytest menyiapkan database sementara sendiri tanpa perlu mengisi variabel ini.
+
+Koordinator membaca snapshot dan preferensi jumlah opsi dari event pertama.
+Ia menghitung pola SVG revisi 1 dan hamparan di luar transaksi, kemudian memeriksa
+ulang status dengan kunci order dan run. Opsi, hamparan, job, outbox dan event
+tersimpan bersama. Pemanggilan ulang melewati run yang sudah diproses. Kegagalan
+geometri atau referensi pola menghasilkan failed dan pesanan kembali ready.
+Jika transaksi terputus, hasil parsial dibatalkan dan queued dapat dicoba lagi.
+
+### Pengiriman Celery dan hasil Sparrow
+
+Jalankan API, koordinator dan worker sebagai tiga proses. Pasang worker dari revisi
+yang sama sebelum mengaktifkan pengiriman. Worker mengenali `nesting.run` dengan
+argumen `tracked=True`. Worker hanya perlu REDIS_URL dan biner Sparrow. Gunakan
+Redis privat yang sama untuk broker dan hasil di kedua proses. Jangan memberikan
+kredensial PostgreSQL ke worker.
+
+Dari direktori `api`, mode tulis membutuhkan DATABASE_JOBS_URL eksplisit.
+Untuk pengiriman, tentukan juga REDIS_URL di environment proses koordinator.
+Pilih hanya target pengembangan terisolasi untuk latihan. Mode ini memproses
+semua run produksi aktif yang ditemukan pada target tersebut.
+
+| Perintah | Perilaku |
+|---|---|
+| `python -m app.coordinator --plan-once` | Menyimpan opsi dan job hingga outbox, tanpa panggilan ke broker. |
+| `python -m app.coordinator --once` | Menjalankan satu putaran perencanaan, pengiriman dan pemeriksaan hasil yang sudah tersedia. |
+| `python -m app.coordinator --watch` | Menjalankan putaran berulang dengan jeda dua detik. Hentikan dengan Ctrl+C. |
+
+Koordinator mengklaim outbox selama 60 detik dengan token dan versi dari SQL.
+Ia melepas transaksi, mengirim UUID dan parameter asli job, lalu melaporkan
+pengiriman dengan klaim yang sama. Bila broker gagal, kesempatan pengiriman
+berikutnya tersedia setelah 30 detik. Klaim kedaluwarsa dapat diambil alih.
+Gangguan sesudah Redis menerima pesan dapat menghasilkan pengiriman ganda.
+Worker memeriksa UUID dan nomor retry. Koordinator mengabaikan hasil ganda dan
+hasil yang tiba setelah koreksi. Jangan memanggil adapter antrean lama pada alur ini.
+
+Worker mengulang TIMEOUT atau SPARROW_FAILED paling banyak dua kali. Hasil Redis
+tersedia hingga 24 jam. Koordinator yang berjalan menandai job terkirim tanpa
+hasil sebagai RESULT_TIMEOUT setelah 24 jam. Angka kemajuan selama perhitungan
+merupakan estimasi berbasis waktu dengan batas 95%. Hanya marker tervalidasi
+yang mencapai 100%. Status done dan marker disimpan dalam satu transaksi.
+
+### Kontrak rencana untuk UI
+
+Gunakan token Bearer pemilik aktif. Jika GET /v1/runs/{run_id} menghasilkan
+plan_available=true, panggil GET /v1/runs/{run_id}/plan. Jangan menunggu semua
+opsi untuk menampilkan opsi pertama. Lanjutkan polling run hingga status akhir.
+
+| Respons /plan | Tindakan UI |
+|---|---|
+| 202 Run | Belum ada opsi siap. Ikuti Retry-After dan tampilkan progres jobs. |
+| 200 ProductionPlan | Tampilkan options yang selesai serta option_errors bila sebagian gagal. |
+| 409 RUN_FAILED | Run gagal, dibatalkan atau sudah digantikan. Baca ulang pesanan. |
+| 404 RUN_NOT_FOUND | Run tidak ada atau tidak terlihat oleh pemilik ini. |
+
+Setiap opsi memuat id A–C, option_id, version, title, status, efficiency_pct,
+cost, lays dan approval yang masih null. Setiap lay menyertakan marker.marker_id.
+Gunakan GET /v1/markers/{marker_id} untuk mengambil pratinjau placements dengan
+koordinat milimeter. Rotasi mengikuti serat pada 0° atau 180°. Jangan menyediakan
+aksi cetak, ekspor atau pengiriman PO berdasarkan status ready_for_review saja.
+Gerbang persetujuan G1 dan checkpoint LangGraph belum termasuk dalam alur ini.
+
+Biaya dihitung dari panjang aktual, jumlah lapis, kelonggaran, cadangan dan
+harga snapshot. SQL memeriksa hasil dan menghitung efisiensi berbobot panjang
+dan jumlah lapis. Tampilkan fabric_m dalam meter dan cost_rp dalam rupiah.
+Tanpa konsumsi manual, baseline_m dan seluruh saved_* bernilai null. Nilai
+negatif berarti lebih boros. Jangan menghitung ulang biaya di browser.
+
+### Uji integrasi penuh di Docker lokal
+
+Siapkan image lokal postgres:17-alpine, redis:7-alpine dan minim-perca-worker-test
+dari target test pada Dockerfile worker. Fixture memasang source worker saat ini
+secara read-only di container. Dari direktori api jalankan di PowerShell
+
+```powershell
+$env:MP_TEST_POSTGRES = "1"
+$env:MP_TEST_REDIS = "1"
+$env:MP_TEST_SPARROW = "1"
+python -B -m pytest -q -p no:cacheprovider
+```
+
+Fixture memakai PostgreSQL sementara, JWT sintetis, Redis terpisah, worker Celery
+dan biner Sparrow asli. Pengujian ini tidak membutuhkan akses Supabase.

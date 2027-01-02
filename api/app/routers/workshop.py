@@ -1,53 +1,19 @@
 """Pengaturan dan harga milik workshop dari profil aktif pengguna."""
-from contextlib import contextmanager
 from hashlib import sha256
 from typing import Annotated
 from uuid import UUID
 
-import psycopg
-from fastapi import APIRouter, Header, HTTPException, Request, Response
-from fastapi.exceptions import RequestValidationError
+from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from psycopg import sql
-from psycopg.rows import dict_row
 
-from app.auth.dependencies import ApiError, VerifiedSubject, enforce_limit, private_headers
-from app.config import settings
+from app.auth.dependencies import ApiError, VerifiedSubject, private_headers
+from app.routers.owner import OwnerRoute, owner_transaction
 from app.schemas.profile import Workshop
 from app.schemas.workshop import Supplier, SupplierCreate, SupplierList, SupplierPatch, WorkshopPatch
 
 
-class _ProfileRoute(APIRoute):
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-
-        async def handle(request: Request):
-            # Batasi JSON termasuk kiriman chunked sebelum FastAPI mengurai body.
-            received = 0
-
-            async def bounded_receive():
-                nonlocal received
-                message = await request.receive()
-                received += len(message.get("body", b""))
-                if received > 16 * 1024:
-                    raise HTTPException(413, "Data profil terlalu besar.")
-                return message
-
-            try:
-                return await handler(Request(request.scope, bounded_receive))
-            except HTTPException as exc:
-                if exc.status_code == 413:
-                    raise ApiError(413, "PAYLOAD_TOO_LARGE", "Data profil terlalu besar.") from None
-                raise
-            except RequestValidationError:
-                # Jangan pantulkan isi body atau nilai header dalam respons validasi.
-                raise ApiError(422, "INVALID_INPUT", "Periksa data, versi, dan parameter permintaan.") from None
-
-        return handle
-
-
-router = APIRouter(prefix="/v1", tags=["workshop"], route_class=_ProfileRoute,
+router = APIRouter(prefix="/v1", tags=["workshop"], route_class=OwnerRoute,
                    responses={401: {"description": "Token tidak valid"},
                               403: {"description": "Pemilik aktif diperlukan"},
                               404: {"description": "Data tidak ditemukan"},
@@ -62,37 +28,6 @@ _WORKSHOP = sql.SQL("""id, name, city, end_allowance_cm, buffer_pct, max_layers,
                        spacing_mm, edge_margin_mm, time_limit_s, version""")
 
 
-@contextmanager
-def _owner(request: Request, response: Response, subject: UUID):
-    response.headers.update(private_headers())
-    if request.method == "GET":
-        enforce_limit(request, "suppliers", str(subject), settings.rate_suppliers)
-    else:
-        enforce_limit(request, "profile-write", str(subject), settings.rate_profile_writes)
-    db = getattr(request.app.state, "db", None)
-    if db is None:
-        raise ApiError(503, "DATABASE_UNAVAILABLE", "Database belum tersedia.")
-    try:
-        with db.transaction(subject) as cur:
-            cur.row_factory = dict_row
-            cur.execute("SELECT workshop_id, role FROM public.profiles WHERE id = %s AND active", (subject,))
-            profile = cur.fetchone()
-            if not profile:
-                raise ApiError(403, "PROFILE_REQUIRED", "Profil aktif belum tersedia.")
-            if profile["role"] != "owner":
-                raise ApiError(403, "OWNER_REQUIRED", "Hanya pemilik konveksi yang diizinkan.")
-            yield cur, profile["workshop_id"]
-    except psycopg.errors.UniqueViolation as exc:
-        if exc.diag.constraint_name == "suppliers_regular":
-            raise ApiError(409, "REGULAR_CONFLICT",
-                           "Pemasok langganan aktif untuk bahan dan lebar ini sudah ada.") from None
-        raise ApiError(409, "DATA_CONFLICT", "Data sudah ada. Muat ulang.") from None
-    except (psycopg.errors.CheckViolation, psycopg.DataError):
-        raise ApiError(422, "INVALID_INPUT", "Nilai di luar batas yang diizinkan.") from None
-    except psycopg.Error:
-        raise ApiError(503, "DATABASE_UNAVAILABLE", "Database belum tersedia.") from None
-
-
 def _assignments(changes: dict) -> sql.Composed:
     # Nama kolom hanya dari model PATCH yang menolak field tambahan.
     return sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(k)) for k in changes)
@@ -102,7 +37,7 @@ def _assignments(changes: dict) -> sql.Composed:
 def update_workshop(request: Request, response: Response, subject: VerifiedSubject,
                     body: WorkshopPatch) -> Workshop:
     changes = body.changes()
-    with _owner(request, response, subject) as (cur, workshop):
+    with owner_transaction(request, response, subject) as (cur, workshop):
         cur.execute(sql.SQL("""
             UPDATE public.workshops SET {} WHERE id = %s AND version = %s RETURNING {}
         """).format(_assignments(changes), _WORKSHOP),
@@ -116,7 +51,7 @@ def update_workshop(request: Request, response: Response, subject: VerifiedSubje
 @router.get("/suppliers")
 def list_suppliers(request: Request, response: Response, subject: VerifiedSubject,
                    option_id: UUID | None = None, include_inactive: bool = False) -> SupplierList:
-    with _owner(request, response, subject) as (cur, workshop):
+    with owner_transaction(request, response, subject) as (cur, workshop):
         condition = sql.SQL("workshop_id = %s")
         params = [workshop]
         if not include_inactive or option_id is not None:
@@ -142,7 +77,7 @@ def list_suppliers(request: Request, response: Response, subject: VerifiedSubjec
 def update_supplier(request: Request, response: Response, subject: VerifiedSubject,
                     supplier_id: UUID, body: SupplierPatch) -> Supplier:
     changes = body.changes()
-    with _owner(request, response, subject) as (cur, workshop):
+    with owner_transaction(request, response, subject) as (cur, workshop):
         cur.execute(sql.SQL("""
             UPDATE public.suppliers SET {}
             WHERE id = %s AND workshop_id = %s AND version = %s RETURNING {}
@@ -166,7 +101,7 @@ def create_supplier(request: Request, response: Response, subject: VerifiedSubje
         raise ApiError(422, "INVALID_INPUT", "Gunakan satu Idempotency-Key UUID non-nol.")
     key = str(idempotency_key)
     digest = sha256(body.model_dump_json().encode()).hexdigest()
-    with _owner(request, response, subject) as (cur, workshop):
+    with owner_transaction(request, response, subject) as (cur, workshop):
         # Kunci hanya hidup selama transaksi, termasuk saat rollback.
         cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
                     (f"suppliers.create:{workshop}:{subject}:{key}",))
