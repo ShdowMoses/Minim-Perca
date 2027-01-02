@@ -3,6 +3,7 @@ Koordinat dalam mm. Sumbu x = panjang kain (arah serat), sumbu y = lebar kain.
 """
 import itertools
 import json
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,7 +22,7 @@ class NestingError(Exception):
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # salah ketik field = error
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)  # salah ketik field = error
 
 
 class Piece(Strict):
@@ -63,14 +64,23 @@ def build_instance(req: NestingRequest) -> dict:
 
 def verify(req: NestingRequest, solution: dict) -> dict:
     length = solution["strip_width"]
+    if not math.isfinite(length) or length <= 0:
+        raise NestingError("INVALID_LENGTH")
     usable = req.fabric_width_mm - 2 * req.edge_margin_mm
     tol = 0.05
     shapes, placements, count = [], [], [0] * len(req.pieces)
     for item in solution["layout"]["placed_items"]:
         i, tr = item["item_id"], item["transformation"]
-        rot = round(tr["rotation"]) % 360
-        if rot not in ANGLES or tr.get("reflected"):
+        if type(i) is not int or not 0 <= i < len(req.pieces):
+            raise NestingError("INVALID_PIECE")
+        angle = tr["rotation"]
+        if not math.isfinite(angle):
+            raise NestingError("BAD_ORIENTATION")
+        rot = round(angle) % 360
+        if rot not in ANGLES or abs(angle - round(angle)) > 1e-5 or tr.get("reflected"):
             raise NestingError("BAD_ORIENTATION", req.pieces[i].piece_id)
+        if len(tr["translation"]) != 2 or not all(math.isfinite(v) for v in tr["translation"]):
+            raise NestingError("OUT_OF_BOUNDS")
         g = affinity.rotate(Polygon(req.pieces[i].points), tr["rotation"], origin=(0, 0))
         g = affinity.translate(g, *tr["translation"])
         x0, y0, x1, y1 = g.bounds

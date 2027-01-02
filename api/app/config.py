@@ -26,6 +26,8 @@ class Settings:
         self.rate_auth_failures = _positive_limit("RATE_AUTH_FAILURES_PER_MINUTE", 20)
         self.rate_suppliers = _positive_limit("RATE_SUPPLIERS_PER_MINUTE", 60)
         self.rate_profile_writes = _positive_limit("RATE_PROFILE_WRITES_PER_MINUTE", 20)
+        self.rate_order_reads = _positive_limit("RATE_ORDER_READS_PER_MINUTE", 120)
+        self.rate_order_writes = _positive_limit("RATE_ORDER_WRITES_PER_MINUTE", 30)
         self.database_url = os.getenv("DATABASE_URL", "")
         self.supabase_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
 

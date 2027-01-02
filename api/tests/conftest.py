@@ -37,7 +37,7 @@ def stub_limits(monkeypatch):
 
 
 @pytest.fixture(scope="session")
-def redis_url():
+def redis_server():
     """Hanya Redis sementara. Abaikan semua URL dari mesin host."""
     if os.getenv("MP_TEST_REDIS") != "1":
         pytest.skip("Perlu Docker lokal dengan redis:7-alpine")
@@ -62,7 +62,7 @@ def redis_url():
                     time.sleep(.1)
             else:
                 pytest.fail("Redis uji belum siap")
-        yield url
+        yield url, cid
     finally:
         docker("stop", "-t", "2", cid)
 
@@ -102,3 +102,8 @@ def owner_data():
     return dict(uid=str(uuid4()), workshop_name="Workshop Lokal", owner_name="Owner Lokal",
                 allowance_cm=2, buffer=3, layers=20, table_m=10, pattern_revision="1",
                 vendor="Vendor", material="cotton", width_cm=180, price=45000, destination="mock")
+
+
+@pytest.fixture(scope="session")
+def redis_url(redis_server):
+    return redis_server[0]
