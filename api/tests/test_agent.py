@@ -1,18 +1,20 @@
+import json
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 
 from app.agent import graph, runner, tools
-from app.db import approvals
+from app.db import approvals, purchasing
 from app.main import app
-from app.tools import nesting_queue
+from app.tools import nesting_queue, purchase_order, supplier_webhook
 
 client = TestClient(app)
-ORDER = {"template_id": "kaos", "fabric_type": "Combed 30s", "fabric_width_cm": 180,
-         "needed_by": "2027-02-15", "size_qty": {"S": 30, "M": 45, "L": 40, "XL": 10}}
+# Lacoste tidak ada di tabel pemasok, jadi agen selesai setelah marker terkunci.
+ORDER = {"template_id": "kaos", "fabric_type": "Lacoste", "fabric_width_cm": 180,
+         "needed_by": "2030-02-15", "size_qty": {"S": 30, "M": 45, "L": 40, "XL": 10}}
 SUSUN = ["plan_lays", "run_nesting", "get_nesting_result", "calc_fabric_cost"]
 
 
@@ -39,14 +41,47 @@ class LLMTiruan:
 
 
 def minta(target):
-    return [("request_approval", {"target_id": target, "summary": "Paling hemat"})]
+    kind = "po" if target.startswith("po-") else "marker"
+    return [("request_approval", {"kind": kind, "target_id": target, "summary": "Paling hemat"})]
+
+
+def jawaban(messages):
+    return json.loads(messages[-1].content)
 
 
 def kunci(messages):
     """LLM yang patuh: memakai approval_id dari jawaban request_approval."""
-    import json
-    jawab = json.loads(messages[-1].content)
-    return [("lock_marker", {"target_id": jawab["target_id"], "approval_id": jawab["approval_id"]})]
+    j = jawaban(messages)
+    return [("lock_marker", {"target_id": j["target_id"], "approval_id": j["approval_id"]}), "list_suppliers"]
+
+
+def draf(nomor=0, **isi):
+    return lambda m: [("draft_purchase_order", {"supplier_id": pemasok(m)[nomor]["supplier_id"], **isi})]
+
+
+def pemasok(messages):
+    return next(json.loads(m.content)["pemasok"] for m in reversed(messages) if m.type == "tool"
+                and m.name == "list_suppliers")
+
+
+def minta_po(messages):
+    return minta(jawaban(messages)["po_id"])
+
+
+def kirim(messages):
+    j = jawaban(messages)
+    return [("send_purchase_order", {"target_id": j["target_id"], "approval_id": j["approval_id"]})]
+
+
+KIRIMAN = []
+
+
+def webhook(body, headers):
+    """Melewati endpoint pemasok tiruan yang asli, termasuk pemeriksaan tanda tangannya."""
+    KIRIMAN.append((headers["Idempotency-Key"], json.loads(body)))
+    r = client.post("/mock-supplier/orders", content=body, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def mulai_ulang():
@@ -75,6 +110,8 @@ def lingkungan(monkeypatch, tmp_path):
 
     monkeypatch.setattr(nesting_queue, "run_nesting", run_nesting)
     monkeypatch.setattr(nesting_queue, "get_nesting_result", hasil)
+    monkeypatch.setattr(supplier_webhook, "post", webhook)
+    KIRIMAN.clear()
     mulai_ulang()
     yield
     mulai_ulang()
@@ -109,7 +146,7 @@ def putuskan(run, option_id, keputusan="approve", note=None):
 
 
 def audit():
-    with approvals._session() as s:
+    with approvals.session() as s:
         return [(a.event, a.detail) for a in s.scalars(select(approvals.AuditLog).order_by(approvals.AuditLog.id))]
 
 
@@ -127,7 +164,8 @@ def test_berhenti_di_gerbang_lalu_terkunci(monkeypatch):
     assert putuskan(run, "A").status_code == 409  # klik kedua
     run = tunggu(run_id, "done")
     assert run["locked"]["target_id"] == "v1-A" and run["message"] == "Marker terkunci."
-    assert [s["status"] for s in run["steps"][-2:]] == ["disetujui", "selesai"]
+    assert [s["tool"] for s in run["steps"][-3:]] == ["request_approval", "lock_marker", "list_suppliers"]
+    assert run["purchase_order"] is None and run["suppliers"] == []
     assert [e for e, _ in audit()] == ["REQUESTED", "APPROVED", "EXECUTED"]
     marker = client.get(f"/agent/runs/{run_id}/markers/{run['locked']['marker_ids'][0]}").json()
     assert marker["placements"] and "svg" not in marker
@@ -169,16 +207,17 @@ def test_llm_tidak_bisa_melewati_gerbang(monkeypatch, args):
 def test_penjaga_menolak_persetujuan_tidak_sah():
     approvals.create_batch("run1", "b1", "marker", {"A": "h1", "B": "h2"}, "x")
     a, b = approvals.get_batch("b1")
-    sah = (a.id, "run1", "marker", "A", "h1")
+    sah = (a.id, "run1", "marker", "A", "h1", "call-1")
     assert approvals.consume("palsu", *sah[1:]) == "NOT_FOUND"
     assert approvals.consume(*sah) == "NOT_APPROVED"
     approvals.decide(a.id, True, "pemilik")
-    assert approvals.consume(a.id, "run2", "marker", "A", "h1") == "WRONG_TARGET"
-    assert approvals.consume(a.id, "run1", "po", "A", "h1") == "WRONG_TARGET"
-    assert approvals.consume(a.id, "run1", "marker", "B", "h1") == "WRONG_TARGET"
-    assert approvals.consume(b.id, "run1", "marker", "B", "h2") == "NOT_APPROVED"  # opsi yang tidak dipilih
+    assert approvals.consume(a.id, "run2", "marker", "A", "h1", "call-1") == "WRONG_TARGET"
+    assert approvals.consume(a.id, "run1", "po", "A", "h1", "call-1") == "WRONG_TARGET"
+    assert approvals.consume(a.id, "run1", "marker", "B", "h1", "call-1") == "WRONG_TARGET"
+    assert approvals.consume(b.id, "run1", "marker", "B", "h2", "call-1") == "NOT_APPROVED"  # opsi yang tidak dipilih
     assert approvals.consume(*sah) is None
-    assert approvals.consume(*sah) == "ALREADY_USED"
+    assert approvals.consume(*sah) is None  # panggilan yang sama diulang setelah koneksi putus
+    assert approvals.consume(*sah[:-1], "call-2") == "ALREADY_USED"
     with pytest.raises(approvals.AlreadyDecided):
         approvals.decide(b.id, True, "pemilik")
     assert [e for e, _ in audit()].count("APPROVAL_REQUIRED") == 7
@@ -188,8 +227,8 @@ def test_isi_berubah_membatalkan_persetujuan():
     approvals.create_batch("run1", "b1", "marker", {"A": "h1"}, "x")
     a = approvals.get_batch("b1")[0]
     approvals.decide(a.id, True, "pemilik")
-    assert approvals.consume(a.id, "run1", "marker", "A", "h-baru") == "PAYLOAD_CHANGED"
-    assert approvals.consume(a.id, "run1", "marker", "A", "h1") == "NOT_APPROVED"  # tetap batal
+    assert approvals.consume(a.id, "run1", "marker", "A", "h-baru", "call-1") == "PAYLOAD_CHANGED"
+    assert approvals.consume(a.id, "run1", "marker", "A", "h1", "call-1") == "NOT_APPROVED"  # tetap batal
 
 
 def test_hash_peka_terhadap_isi():
@@ -258,3 +297,155 @@ def test_tanpa_kunci_gemini(monkeypatch):
     monkeypatch.setattr(graph.settings, "gemini_api_key", "")
     graph.get_llm.cache_clear()
     assert client.post("/agent/runs", json={"order": ORDER}).status_code == 503
+
+
+# ---------- cetak ----------
+
+def test_cetak_hanya_setelah_dikunci(monkeypatch):
+    pakai(monkeypatch, SUSUN, minta("v1-A"), kunci, "ok")
+    run = tunggu(mulai(customer_label="Bu Rina"), "waiting_approval")
+    marker_id = run["options"][0]["lays"][0]["marker"]["marker_id"]
+    assert client.get(f"/print/{marker_id}.pdf").status_code == 404
+    putuskan(run, "A")
+    cetak = tunggu(run["run_id"], "done")["locked"]["prints"]
+    assert len(cetak) == len(run["options"][0]["lays"])
+    assert cetak[0]["title"].startswith("Bu Rina - Hamparan 1") and cetak[0]["pdf_sheets"]["A0"] >= 1
+    pdf = client.get(cetak[0]["pdf"] + "?paper=A3")
+    assert pdf.content.startswith(b"%PDF") and "bu-rina-hamparan-1" in pdf.headers["content-disposition"]
+    gambar = [client.get(c["svg"]).text for c in cetak]
+    assert gambar[0].startswith("<svg") and len(set(gambar)) == len(cetak)  # tiap hamparan punya tautan sendiri
+    assert "POTONG" in client.get(cetak[0]["dxf"]).text
+    assert client.get(cetak[0]["pdf"].replace(".pdf", ".exe")).status_code == 422
+
+
+# ---------- pembelian (G2) ----------
+
+def sampai_po(monkeypatch, *lanjutan, **order):
+    """Jalankan sampai agen menunggu persetujuan PO."""
+    llm = pakai(monkeypatch, SUSUN, minta("v1-A"), kunci, draf(), minta_po, *lanjutan)
+    run = tunggu(mulai(**{"fabric_type": "Katun Combed 30 s navy", **order}), "waiting_approval")
+    assert run["gate"] == "G1"
+    putuskan(run, "A")
+    return llm, tunggu_gerbang(run["run_id"], "G2")
+
+
+def tunggu_gerbang(run_id, gate, po_lama=None):
+    for _ in range(500):
+        run = tunggu(run_id, "waiting_approval")
+        if run["gate"] == gate and (run["purchase_order"] or {}).get("po_id") != po_lama:
+            return run
+        time.sleep(0.01)
+    raise AssertionError("Gerbang tidak muncul")
+
+
+def putuskan_po(run, keputusan="approve", note=None):
+    return client.post(f"/agent/approvals/{run['purchase_order']['approval']['approval_id']}/decision",
+                       json={"decision": keputusan, "note": note})
+
+
+def test_po_dikirim_setelah_disetujui(monkeypatch):
+    llm, run = sampai_po(monkeypatch, kirim, "Selesai.")
+    po = run["purchase_order"]
+    kebutuhan = float(run["options"][0]["cost"]["fabric_m"])
+    assert kebutuhan <= po["meters"] < kebutuhan + 1 and po["total_rp"] == po["meters"] * 45000
+    assert po["supplier_name"] == "Toko Kain Contoh A" and po["needed_by"] == "2030-02-01"
+    assert po["status"] == "draft" and not KIRIMAN and len(run["suppliers"]) == 3
+    putuskan_po(run)
+    run = tunggu(run["run_id"], "done")
+    assert run["purchase_order"]["status"] == "sent" and run["purchase_order"]["supplier_ref"].startswith("SO-")
+    assert [k for k, _ in KIRIMAN] == [po["po_id"]] and KIRIMAN[0][1]["total_rp"] == po["total_rp"]
+    assert [e for e, _ in audit()] == ["REQUESTED", "APPROVED", "EXECUTED"] * 2 and not llm.skenario
+
+
+def test_po_ditolak_lalu_ganti_pemasok(monkeypatch):
+    _, lama = sampai_po(monkeypatch, draf(1, meters=90), minta_po, kirim, "ok")
+    putuskan_po(lama, "reject", "Harga terlalu mahal")
+    baru = tunggu_gerbang(lama["run_id"], "G2", lama["purchase_order"]["po_id"])
+    assert baru["purchase_order"]["price_per_m"] == 43500 and baru["purchase_order"]["meters"] == 90
+    assert putuskan_po(lama).status_code == 409
+    putuskan_po(baru)
+    tunggu(lama["run_id"], "done")
+    assert [k for k, _ in KIRIMAN] == [baru["purchase_order"]["po_id"]]
+
+
+def test_pemilik_tidak_jadi_membeli(monkeypatch):
+    _, run = sampai_po(monkeypatch, "Baik, tidak jadi dipesan.")
+    putuskan_po(run, "reject", "Stok masih ada")
+    run = tunggu(run["run_id"], "done")
+    assert run["purchase_order"]["status"] == "rejected" and run["locked"] and not KIRIMAN
+
+
+def test_llm_tidak_bisa_mengirim_po_tanpa_izin(monkeypatch):
+    def nekat(messages):
+        return [("send_purchase_order", {"target_id": jawaban(messages)["po_id"], "approval_id": "disetujui"})]
+
+    pakai(monkeypatch, SUSUN, minta("v1-A"), kunci, draf(), nekat, "Terkirim!", "Terkirim!", "Terkirim!")
+    run = tunggu(mulai(fabric_type="Combed 30s"), "waiting_approval")
+    putuskan(run, "A")
+    run = tunggu(run["run_id"], "done")
+    assert run["steps"][-1]["output"]["error"] == "APPROVAL_REQUIRED"
+    assert run["purchase_order"]["status"] == "draft" and not KIRIMAN
+
+
+def test_po_diubah_setelah_disetujui_tidak_terkirim(monkeypatch):
+    _, run = sampai_po(monkeypatch, kirim, "a", "b", "c")
+    po = run["purchase_order"]
+    with approvals.session() as s, s.begin():
+        s.execute(update(purchasing.PurchaseOrder).where(purchasing.PurchaseOrder.id == po["po_id"])
+                  .values(total_rp=1))
+    putuskan_po(run)
+    run = tunggu(run["run_id"], "done")
+    assert run["steps"][-1]["output"]["alasan"] == "PAYLOAD_CHANGED" and not KIRIMAN
+
+
+def test_pemasok_mati_lalu_dicoba_lagi(monkeypatch):
+    percobaan = []
+
+    def mati(body, headers):
+        percobaan.append(headers["Idempotency-Key"])
+        raise TimeoutError
+
+    _, run = sampai_po(monkeypatch, kirim, "ok")
+    monkeypatch.setattr(supplier_webhook, "post", mati)
+    putuskan_po(run)
+    gagal = tunggu(run["run_id"], "failed")
+    assert "Pemasok tidak merespons" in gagal["error"] and len(percobaan) == 3  # 1 + 2 ulangan
+    monkeypatch.setattr(supplier_webhook, "post", webhook)
+    client.post(f"/agent/runs/{run['run_id']}/retry")
+    assert tunggu(run["run_id"], "done")["purchase_order"]["status"] == "sent"
+    assert set(percobaan) == {KIRIMAN[0][0]} and len(KIRIMAN) == 1
+
+
+def test_database_lama_tetap_bisa_dipakai():
+    """Tabel approvals dari PR #20 belum punya kolom consumed_call."""
+    with approvals.session() as s, s.begin():
+        s.execute(text("ALTER TABLE approvals DROP COLUMN consumed_call"))
+    mulai_ulang()
+    approvals.create_batch("run1", "b1", "marker", {"A": "h1"}, "x")
+    assert approvals.get_batch("b1")[0].consumed_call is None
+
+
+@pytest.mark.parametrize("kain, lebar, jumlah", [
+    ("combed 30s", 180, 3), ("Cotton Combed 30 S hitam", 150, 3), ("drill navy", 150, 3),
+    ("Katun", 150, 0), ("Combed", 150, 0), ("Combed 30s", 170, 0), ("Denim", 150, 0)])
+def test_mencari_pemasok(kain, lebar, jumlah):
+    rows = purchasing.find_suppliers(kain, lebar)
+    assert len(rows) == jumlah and (not rows or rows[0]["is_regular"])
+
+
+@pytest.mark.parametrize("ubah", [
+    {"supplier_id": "sup-karangan"}, {"meters": 0}, {"meters": 99999},
+    {"needed_by": "2030-02-16"}, {"needed_by": "2027-01-01"}])
+def test_draf_po_ditolak(ubah):
+    from datetime import date
+    isi = {"supplier_id": "sup-a-combed30s-180", "meters": None, "needed_by": None, **ubah}
+    if isi["needed_by"]:
+        isi["needed_by"] = date.fromisoformat(isi["needed_by"])
+    with pytest.raises(ValueError):
+        purchase_order.draft_purchase_order("run1", {**ORDER, "fabric_type": "Combed 30s"}, "78.05",
+                                            **isi, today=date(2027, 1, 2))
+
+
+def test_harga_rencana_ikut_pemasok_langganan(monkeypatch):
+    pakai(monkeypatch, SUSUN, minta("v1-A"))
+    assert tunggu(mulai(fabric_type="Katun drill"), "waiting_approval")["params"]["price_per_m"] == 42000

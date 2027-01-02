@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app.agent import runner
-from app.db.approvals import AlreadyDecided
+from app.db.approvals import AlreadyDecided, NotFound
 from app.schemas.agent_run import DecisionIn, RunCreate
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -25,7 +25,7 @@ def get_run(run_id: str) -> dict:
     """Status, langkah agen, opsi, dan persetujuan yang sedang ditunggu."""
     try:
         return runner.get_run(run_id)
-    except LookupError as e:
+    except NotFound as e:
         raise HTTPException(404, str(e))
 
 
@@ -34,7 +34,7 @@ def get_marker(run_id: str, marker_id: str) -> dict:
     """Letak semua potongan, untuk digambar atau diekspor."""
     try:
         return runner.get_marker(run_id, marker_id)
-    except LookupError as e:
+    except NotFound as e:
         raise HTTPException(404, str(e))
 
 
@@ -43,7 +43,7 @@ def retry_run(run_id: str) -> dict:
     """Lanjutkan run yang gagal dari langkah terakhir, misalnya setelah kuota Gemini pulih."""
     try:
         runner.retry(run_id)
-    except LookupError as e:
+    except NotFound as e:
         raise HTTPException(404, str(e))
     except runner.Busy as e:
         raise HTTPException(429, str(e))
@@ -55,7 +55,7 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
     """Setujui atau tolak satu opsi. Agen langsung lanjut dari titik berhentinya."""
     try:
         return {"run_id": runner.decide(approval_id, body.decision == "approve", body.note, OWNER)}
-    except LookupError as e:
+    except NotFound as e:
         raise HTTPException(404, str(e))
     except AlreadyDecided as e:
         raise HTTPException(409, str(e))

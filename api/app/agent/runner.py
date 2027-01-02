@@ -15,12 +15,14 @@ from redis.exceptions import RedisError
 
 from app.agent.graph import first_input, get_graph, get_llm, pending_calls
 from app.agent.tools import TOOLS, NestingUnavailable
-from app.db import approvals
+from app.db import approvals, purchasing
 from app.tools import nesting_queue
+from app.tools.purchase_order import SupplierUnavailable
 
 log = logging.getLogger(__name__)
 MAX_ACTIVE = 4  # batas run bersamaan, karena endpoint belum memakai login
-GATE = {"marker": ("G1", "lock_marker")}
+GATE = {"marker": ("G1", "lock_marker"), "po": ("G2", "send_purchase_order")}
+DEFAULT_PRICE_PER_M = 45_000  # contoh untuk demo, dipakai kalau kainnya tidak ada di tabel pemasok
 
 _lock = threading.Lock()
 _active: set[str] = set()
@@ -40,6 +42,8 @@ def _explain(e: Exception) -> str:
         return "Antrean nesting tidak bisa dihubungi. Periksa Redis"
     if isinstance(e, NestingUnavailable):
         return "Worker nesting tidak merespons. Periksa worker, lalu coba lagi"
+    if isinstance(e, SupplierUnavailable):
+        return f"{e}. Pesanan belum terkirim, coba lagi"
     if isinstance(e, GraphRecursionError):
         return "Agen terlalu lama berputar tanpa hasil. Mulai ulang dari pesanan"
     if "RESOURCE_EXHAUSTED" in str(e) or "429" in str(e):
@@ -71,15 +75,17 @@ def _launch(run_id: str, payload) -> None:
 
 def start(order: dict, params: dict) -> str:
     get_llm()  # gagal cepat kalau kunci Gemini belum diisi
+    suppliers = purchasing.find_suppliers(order["fabric_type"], order["fabric_width_cm"])
+    price = params["price_per_m"] or (suppliers[0]["price_per_m"] if suppliers else DEFAULT_PRICE_PER_M)
     run_id = str(uuid.uuid4())
-    _launch(run_id, first_input(order, params))
+    _launch(run_id, first_input(order, {**params, "price_per_m": price}))
     return run_id
 
 
 def _snapshot(run_id: str):
     snap = get_graph().get_state(_config(run_id))
     if not snap.values and run_id not in _active:
-        raise LookupError("Run tidak ditemukan")
+        raise approvals.NotFound("Run tidak ditemukan")
     return snap
 
 
@@ -101,8 +107,13 @@ def retry(run_id: str) -> None:
 def get_marker(run_id: str, marker_id: str) -> dict:
     marker = (_snapshot(run_id).values.get("markers") or {}).get(marker_id)
     if marker is None:
-        raise LookupError("Marker tidak ditemukan")
+        raise approvals.NotFound("Marker tidak ditemukan")
     return marker
+
+
+def _gate(a: approvals.Approval | None) -> dict | None:
+    return a and {"approval_id": a.id, "gate": GATE[a.kind][0], "tool": GATE[a.kind][1],
+                  "target_id": a.target_id, "payload_hash": a.payload_hash, "status": a.status}
 
 
 def _progress(waiting: list[str]) -> int | None:
@@ -152,21 +163,29 @@ def get_run(run_id: str) -> dict:
                   "marker": {"marker_id": l["job_id"], "length_mm": markers[l["job_id"]]["length_mm"],
                              "efficiency_pct": markers[l["job_id"]]["efficiency_pct"]}
                   if l["job_id"] in markers else None} for l in o["lays"]],
-        "approval": {"approval_id": a.id, "gate": GATE[a.kind][0], "tool": GATE[a.kind][1],
-                     "target_id": a.target_id, "payload_hash": a.payload_hash, "status": a.status}
-        if (a := gates.get(o["target_id"])) else None,
+        "approval": _gate(gates.get(o["target_id"])),
     } for o in v.get("options") or []]
+
+    order, po = v.get("order"), purchasing.get_po(v["po_id"]) if v.get("po_id") else None
+    if po:
+        po = {"po_id": po.pop("id"), **po, "approval": _gate(gates.get(v["po_id"]))}
 
     final = messages[-1] if messages else None
     return {
         "run_id": run_id,
         "status": status,
         "error": _errors.get(run_id) if status == "failed" else None,
+        "gate": GATE[batch[0].kind][0] if waiting else None,
         "progress": _progress(v.get("waiting")) if status == "running" else None,
         "recommended": request["recommended"] if request else None,
         "summary": request["summary"] if request else None,
         "message": final.text if status in ("done", "stopped") and isinstance(final, AIMessage) else None,
+        "order": order,
+        "params": v.get("params"),
         "options": options,
         "locked": v.get("locked"),
+        "suppliers": purchasing.find_suppliers(order["fabric_type"], order["fabric_width_cm"])
+        if v.get("locked") else [],
+        "purchase_order": po,
         "steps": steps,
     }
