@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "migration.sql": ROOT / "migrations/20270102010000_phase_1a_foundation.sql",
+    "supplier.sql": ROOT / "migrations/20270102020000_phase_1b_supplier_access.sql",
     "fixture.sql": ROOT / "local-tests/fixture.sql",
     "checks.sql": ROOT / "local-tests/checks.sql",
     "race.sh": ROOT / "local-tests/race.sh",
@@ -28,7 +29,7 @@ def main():
     initdb -D "$PGDATA" --no-locale -E UTF8 -A trust --no-sync >/dev/null
     pg_ctl -D "$PGDATA" -l /tmp/pg.log -o "-k /tmp -h 127.0.0.1 -F" -w start >/dev/null
     createdb mp_local_test
-    psql -Xq -v ON_ERROR_STOP=1 -f fixture.sql -f migration.sql -f checks.sql
+    psql -Xq -v ON_ERROR_STOP=1 -f fixture.sql -f migration.sql -f supplier.sql -f checks.sql
     sh -eu race.sh
     echo "PASS: migration, role, RLS, produksi dan konkurensi"
     """

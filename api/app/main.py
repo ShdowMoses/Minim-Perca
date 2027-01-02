@@ -9,7 +9,7 @@ from app.auth.jwt import TokenVerifier
 from app.config import settings
 from app.db.pool import ApiDatabase
 from app.rate_limit import RateLimiter
-from app.routers import health, me, orders
+from app.routers import health, me, orders, workshop
 
 
 @asynccontextmanager
@@ -50,3 +50,4 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(orders.router)
 app.include_router(me.router)
+app.include_router(workshop.router)

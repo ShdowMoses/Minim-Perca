@@ -23,6 +23,8 @@ os.environ.pop("SUPABASE_URL", None)
 os.environ["RATE_PARSE_PER_MINUTE"] = "5"
 os.environ["RATE_ME_PER_MINUTE"] = "60"
 os.environ["RATE_AUTH_FAILURES_PER_MINUTE"] = "20"
+os.environ["RATE_SUPPLIERS_PER_MINUTE"] = "60"
+os.environ["RATE_PROFILE_WRITES_PER_MINUTE"] = "20"
 
 
 @pytest.fixture

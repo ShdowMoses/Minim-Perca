@@ -1,6 +1,13 @@
-# Minim-Perca • Database Fase 1A.4
+# Minim-Perca • Database Fase 1A.4 dan akses pemasok
 
-Status untuk review. [Migrasi awal](migrations/20270102010000_phase_1a_foundation.sql) ini menggantikan draf yang belum pernah diterapkan. Jangan memutar ulang file pada database berisi versi lama. Skrip berjalan dalam satu transaksi dan sengaja berhenti jika objek sudah ada.
+[Migrasi awal](migrations/20270102010000_phase_1a_foundation.sql) digunakan untuk instalasi kosong.
+Jangan menjalankannya lagi pada database yang sudah memuat Fase 1A.4.
+
+[Migrasi P1-13](migrations/20270102020000_phase_1b_supplier_access.sql) terpisah dan membutuhkan
+fondasi tersebut. Tinjau sebelum deployment. Perubahan memberikan mp_api akses baca version
+serta INSERT dan UPDATE kolom bisnis tertentu pada suppliers. Kebijakan api_tenant dan FORCE RLS
+tetap berlaku. Tujuan internal baru memakai default simulasi `mock`. Baris lama tidak diubah.
+Periksa kontrak rute dan cara menguji di [panduan API](../api/DATABASE.md).
 
 ## Perubahan yang perlu ditinjau
 
@@ -58,7 +65,7 @@ Status untuk review. [Migrasi awal](migrations/20270102010000_phase_1a_foundatio
 
 ## Pengujian tanpa Supabase
 
-Dari root repo, dengan Python 3.10+ dan image lokal postgres:17-alpine yang sudah tersedia, jalankan `python supabase/local-tests/run_local.py`. Runner hanya membaca empat file yang disebutkan di dalamnya. Docker memakai --network=none, --pull=never, --rm dan tmpfs. Tidak ada mount workspace, port yang dipublikasikan atau pembacaan .env.
+Dari root repo, dengan Python 3.10+ dan image lokal postgres:17-alpine yang sudah tersedia, jalankan `python supabase/local-tests/run_local.py`. Runner membaca fixture, dua migrasi, pemeriksaan SQL dan uji konkurensi. Docker memakai --network=none, --pull=never, --rm dan tmpfs. Tidak ada mount workspace, port yang dipublikasikan atau pembacaan .env.
 
 [Fixture](local-tests/fixture.sql) memakai pengganti auth.users dan role layanan. [Uji fungsional](local-tests/checks.sql) memeriksa akses, pembatalan, harga dan data contoh 125 kaos. [Uji konkurensi](local-tests/race.sh) memastikan dua sesi benar-benar bersaing pada sepuluh skenario. Pengamat memeriksa `pg_blocking_pids` sebelum melepas transaksi pertama. File uji hanya untuk runner lokal. Runner PostgreSQL tidak menyimulasikan Supavisor, JWT asli, Storage, Redis, webhook atau Sparrow.
 

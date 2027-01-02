@@ -1,7 +1,8 @@
 # Koneksi PostgreSQL, autentikasi dan onboarding
 
 Gunakan Python 3.13 dari direktori `api`. Instal dependensi dengan
-`python -m pip install -r requirements-dev.txt`. Aplikasi memerlukan skema Fase 1A.4.
+`python -m pip install -r requirements-dev.txt`. Gunakan skema Fase 1A.4 dan
+[migrasi akses supplier](../supabase/migrations/20270102020000_phase_1b_supplier_access.sql) untuk P1-13.
 Startup aplikasi tidak menjalankan migrasi.
 
 | Proses | Konfigurasi | Login dan grup |
@@ -91,7 +92,9 @@ nama kunci berbentuk digest SHA-256. Token tidak disimpan. Ketiga variabel berik
 | --- | ---: | --- |
 | RATE_PARSE_PER_MINUTE | 5 | Parsing per UUID |
 | RATE_ME_PER_MINUTE | 60 | Pembacaan profil per UUID |
-| RATE_AUTH_FAILURES_PER_MINUTE | 20 | Token hilang atau tidak valid per IP, gabungan kedua rute |
+| RATE_AUTH_FAILURES_PER_MINUTE | 20 | Token hilang atau tidak valid per IP pada semua rute privat |
+| RATE_SUPPLIERS_PER_MINUTE | 60 | Daftar pemasok per UUID |
+| RATE_PROFILE_WRITES_PER_MINUTE | 20 | Semua perubahan workshop dan pemasok bersama per UUID |
 
 Setiap jendela dimulai pada permintaan pertama. Penolakan tidak memperpanjang TTL.
 Permintaan dengan JWT valid tetap dihitung bila pemeriksaan profil atau isi pesanan gagal.
@@ -99,8 +102,50 @@ Kegagalan autentikasi tidak mengurangi kuota akun. Alamat IP berasal dari ASGI. 
 reverse proxy, percayai forwarded headers hanya dari alamat proxy yang dikenal.
 
 - 429 RATE_LIMITED menyertakan `Retry-After` dalam detik. Tunggu sebelum mencoba lagi.
-- 503 RATE_LIMIT_UNAVAILABLE berarti kuota gagal diperiksa. Kedua rute privat menolak
+- 503 RATE_LIMIT_UNAVAILABLE berarti kuota gagal diperiksa. Rute privat menolak
   permintaan dan Gemini tidak dipanggil. Health dan readiness tetap mengikuti fungsi sebelumnya.
+
+## P1-13 · Pengaturan konveksi dan pemasok
+
+Semua rute ini membutuhkan Bearer token dan profil owner aktif. Gunakan data sintetis.
+Workshop berasal dari profil pengguna. Kirim JSON maksimal 16 KiB. Jangan mengirim
+workshop_id, role, version, tujuan pengiriman atau kolom internal lainnya.
+
+| Metode dan path | Kontrak |
+| --- | --- |
+| PATCH /v1/workshops/current | Ambil `expected_version` dari `GET /v1/me` pada `workshop.version`. Kirim sedikitnya satu dari name, city, buffer_pct, end_allowance_cm, max_layers, max_marker_len_m, time_limit_s. Hanya city yang menerima null. Hasil 200 Workshop. |
+| GET /v1/suppliers | 200 dengan `items` berisi id, name, fabric_type, width_cm, price_per_m, is_regular, active, version. Tambahkan `?include_inactive=true` untuk melihat data nonaktif. |
+| GET /v1/suppliers?option_id=UUID | Hanya pemasok aktif yang cocok dengan bahan dan lebar pada snapshot opsi. Langganan didahulukan, lalu harga terendah. Opsi tidak tersedia menghasilkan 404. |
+| POST /v1/suppliers | Wajib menyertakan header `Idempotency-Key` berupa satu UUID non-nol. Hasil 201 Supplier. |
+| PATCH /v1/suppliers/{id} | Gunakan `expected_version` dari supplier, disertai satu atau beberapa kolom pada contoh POST atau `active`. Gunakan `active: false` untuk menonaktifkan tanpa menghapus riwayat. Hasil 200 Supplier. |
+
+Contoh JSON pembuatan pemasok
+
+```json
+{
+  "name": "Pemasok Demo",
+  "fabric_type": "cotton",
+  "width_cm": 180,
+  "price_per_m": 45000,
+  "is_regular": false
+}
+```
+
+Harga adalah bilangan bulat positif dalam rupiah per meter, lebar 50–320 cm.
+`is_regular` opsional dan default false. Hanya satu langganan aktif per kombinasi bahan
+dan lebar dalam satu workshop. Lepas status langganan sebelumnya sebelum menetapkan pengganti.
+Perubahan harga dan parameter berlaku untuk run berikutnya. Referensi tujuan baru adalah
+`mock` untuk simulasi internal dan tidak dikirim ke klien.
+
+Gunakan kembali kunci dan data yang sama saat mengulang POST. Kunci berlaku selama
+24 jam untuk satu pengguna, workshop dan operasi. Jika diterima saat proses masih berjalan,
+respons 202 menyertakan `Retry-After` dan UUID operasi. Ulangi POST yang sama setelah jeda.
+Setelah selesai, pengulangan mengembalikan hasil 201 awal walaupun supplier sudah berubah.
+Kunci yang sama dengan data berbeda menghasilkan 409 IDEMPOTENCY_CONFLICT.
+
+Untuk 409 VERSION_CONFLICT atau REGULAR_CONFLICT, muat ulang profil atau daftar pemasok dan
+minta pengguna meninjau perubahan. Jangan menimpa versi baru secara otomatis. Kesalahan input
+menghasilkan 422, data di luar workshop menghasilkan 404. Lihat juga 401, 403, 429 dan 503 di atas.
 
 ## CLI onboarding owner
 

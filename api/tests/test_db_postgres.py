@@ -56,6 +56,7 @@ def urls():
         port = int(docker("port", cid, "5432/tcp").removeprefix("127.0.0.1:"))
         fixture = (ROOT / "local-tests/fixture.sql").read_bytes()
         migration = (ROOT / "migrations/20270102010000_phase_1a_foundation.sql").read_bytes()
+        supplier = (ROOT / "migrations/20270102020000_phase_1b_supplier_access.sql").read_bytes()
         seed = f"""
             RESET ROLE;
             CREATE ROLE mp_api_login LOGIN NOINHERIT PASSWORD '{api_pw}';
@@ -74,7 +75,7 @@ def urls():
                 SELECT '{INACTIVE}',workshop_id,'Disabled','owner',false FROM public.profiles WHERE id='{B}';
         """
         docker("exec", "-i", cid, "psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
-                "-d", "mp_local_test", data=b"\n".join([fixture, migration, seed.encode()]))
+                "-d", "mp_local_test", data=b"\n".join([fixture, migration, supplier, seed.encode()]))
         target = f"127.0.0.1:{port}/mp_local_test?sslmode=disable"
         yield (f"postgresql://mp_api_login:{api_pw}@{target}",
                 f"postgresql://mp_jobs_login:{jobs_pw}@{target}",
@@ -329,3 +330,236 @@ def test_parse_with_real_rls_and_redis(urls, redis_url, signing, monkeypatch):
         assert len(calls) == 6
         assert client.get("/v1/me", headers={"Authorization": "Bearer " + signing.sign(A)}).status_code == 200
         assert app.state.db.ready()
+
+
+def auth(signing, uid, key=None):
+    headers = {"Authorization": "Bearer " + signing.sign(uid, override={"user_metadata": {"role": "owner"}})}
+    if key:
+        headers["Idempotency-Key"] = str(key)
+    return headers
+
+
+@pytest.fixture
+def profile_client(urls, signing, monkeypatch, stub_limits):
+    monkeypatch.setattr(settings, "database_url", urls[0])
+    with TestClient(app) as client:
+        yield client
+
+
+SUPPLIERS = "/v1/suppliers"
+WORKSHOP = "/v1/workshops/current"
+OFFER = dict(name="Pemasok A", fabric_type="Linen", width_cm=150, price_per_m=42000)
+
+
+@pytest.mark.parametrize("uid", [CUTTER, INACTIVE, uuid4()])
+def test_profile_permissions(profile_client, signing, uid):
+    headers = auth(signing, uid, uuid4())
+    for method, path, body in [
+        ("GET", SUPPLIERS, None), ("POST", SUPPLIERS, OFFER),
+        ("PATCH", WORKSHOP, {"expected_version": 1, "city": "Bogor"}),
+        ("PATCH", f"{SUPPLIERS}/{uuid4()}", {"expected_version": 1, "active": False}),
+    ]:
+        result = profile_client.request(method, path, headers=headers, json=body)
+        assert result.status_code == 403
+        assert result.json()["error"]["code"] == ("OWNER_REQUIRED" if uid == CUTTER else "PROFILE_REQUIRED")
+
+
+def test_workshop_concurrent_version_and_history(api, profile_client, signing):
+    headers = auth(signing, A)
+    initial = profile_client.get("/v1/me", headers=headers).json()["workshop"]
+    run = create_run(api, A)
+
+    def save(city):
+        return profile_client.patch(WORKSHOP, headers=headers, json={
+            "expected_version": initial["version"], "city": city, "buffer_pct": 7.5,
+            "end_allowance_cm": 3, "time_limit_s": 45, "max_layers": 10, "max_marker_len_m": 9.5,
+        })
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(save, ["Bandung", "Bogor"]))
+    ok, stale = sorted(results, key=lambda r: r.status_code)
+    assert ok.status_code == 200 and stale.status_code == 409
+    assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert ok.json()["version"] == initial["version"] + 1
+    assert ok.json() == profile_client.get("/v1/me", headers=headers).json()["workshop"]
+    assert profile_client.get("/v1/me", headers=auth(signing, B)).json()["workshop"]["city"] is None
+    cleared = profile_client.patch(WORKSHOP, headers=headers,
+                                    json={"expected_version": ok.json()["version"], "city": None})
+    assert cleared.status_code == 200 and cleared.json()["city"] is None
+    with api.transaction(A) as cur:
+        cur.execute("SELECT input_snapshot FROM public.agent_runs WHERE id=%s", (run,))
+        assert cur.fetchone()[0]["buffer_pct"] == initial["buffer_pct"]
+
+
+def test_supplier_idempotency_update_and_isolation(profile_client, signing):
+    client = profile_client
+    key = uuid4()
+    headers = auth(signing, A, key)
+    foreign = auth(signing, B, key)
+    data = {**OFFER, "name": " Pemasok Utama ", "is_regular": True}
+    created = client.post(SUPPLIERS, json=data, headers=headers)
+    assert created.status_code == 201 and created.headers["cache-control"] == "no-store"
+    first = created.json()
+    assert first["name"] == "Pemasok Utama" and first["version"] == 1
+    assert not {"destination_ref", "workshop_id"} & first.keys()
+    item = SUPPLIERS + "/" + first["id"]
+    patch = {"expected_version": 1, "price_per_m": 50000}
+    assert client.patch(item, json=patch, headers=foreign).status_code == 404
+    assert first["id"] not in client.get(SUPPLIERS, headers=foreign).text
+    other = client.post(SUPPLIERS, json=data, headers=foreign)
+    assert other.status_code == 201 and other.json()["id"] != first["id"]
+    changed = client.patch(item, json=patch, headers=headers)
+    assert changed.status_code == 200 and changed.json()["version"] == 2
+    assert changed.json()["price_per_m"] == 50000
+    assert client.patch(item, json=patch, headers=headers).status_code == 409
+    replay = client.post(SUPPLIERS, headers=headers, json=dict(reversed(list(data.items()))))
+    assert replay.status_code == 201 and replay.json() == first
+    conflict = client.post(SUPPLIERS, headers=headers, json=OFFER)
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    disabled = client.patch(item, headers=headers, json={"expected_version": 2, "active": False})
+    assert disabled.status_code == 200 and disabled.json()["active"] is False
+    assert first["id"] not in client.get(SUPPLIERS, headers=headers).text
+    all_rows = client.get(SUPPLIERS + "?include_inactive=true", headers=headers)
+    assert disabled.json() in all_rows.json()["items"]
+    assert "destination_ref" not in all_rows.text
+
+
+def test_regular_conflicts_and_rollback(profile_client, signing):
+    offer = {**OFFER, "fabric_type": "Satin", "is_regular": True}
+    first = profile_client.post(SUPPLIERS, headers=auth(signing, A, uuid4()), json=offer)
+    assert first.status_code == 201
+    headers = auth(signing, A, uuid4())
+    duplicate = {**offer, "name": "Vendor B", "fabric_type": "  SATIN "}
+    r = profile_client.post(SUPPLIERS, headers=headers, json=duplicate)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "REGULAR_CONFLICT"
+    # Pembuatan gagal harus membatalkan reservasi kunci dalam transaksi yang sama.
+    second = profile_client.post(SUPPLIERS, headers=headers, json={**duplicate, "is_regular": False})
+    assert second.status_code == 201
+    item = SUPPLIERS + "/" + second.json()["id"]
+    promote = {"expected_version": 1, "is_regular": True}
+    assert profile_client.patch(item, headers=headers, json=promote).status_code == 409
+    assert profile_client.patch(SUPPLIERS + "/" + first.json()["id"], headers=headers,
+                                json={"expected_version": 1, "is_regular": False}).status_code == 200
+    assert profile_client.patch(item, headers=headers, json=promote).status_code == 200
+
+
+def test_concurrent_supplier_creation_and_edit(profile_client, signing, api):
+    key = uuid4()
+    headers = auth(signing, A, key)
+    offer = {**OFFER, "fabric_type": "Twill"}
+    with api.transaction(A) as cur:
+        cur.execute("SELECT mp_private.owner_workshop()")
+        workshop = cur.fetchone()[0]
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                    (f"suppliers.create:{workshop}:{A}:{key}",))
+        waiting = profile_client.post(SUPPLIERS, headers=headers, json=offer)
+        assert waiting.status_code == 202 and waiting.headers["retry-after"] == "1"
+    with ThreadPoolExecutor(6) as pool:
+        posts = list(pool.map(lambda _: profile_client.post(SUPPLIERS, headers=headers, json=offer), range(8)))
+    assert {r.status_code for r in posts} <= {201, 202}
+    ids = {r.json()["id"] for r in posts if r.status_code == 201}
+    assert len(ids) == 1
+    rows = profile_client.get(SUPPLIERS, headers=headers).json()["items"]
+    assert sum(row["fabric_type"] == "Twill" for row in rows) == 1
+    item = SUPPLIERS + "/" + ids.pop()
+    with ThreadPoolExecutor(2) as pool:
+        updates = list(pool.map(lambda price: profile_client.patch(
+            item, headers=headers, json={"expected_version": 1, "price_per_m": price}), [50000, 60000]))
+    assert sorted(r.status_code for r in updates) == [200, 409]
+
+
+def test_supplier_sql_boundaries(api):
+    with api.transaction(B) as cur:
+        cur.execute("SELECT mp_private.owner_workshop()")
+        foreign = cur.fetchone()[0]
+    for statement, args in [
+        ("SELECT destination_ref FROM public.suppliers", ()),
+        ("UPDATE public.suppliers SET destination_ref='other'", ()),
+        ("UPDATE public.suppliers SET workshop_id=%s", (foreign,)),
+        ("UPDATE public.suppliers SET version=1", ()),
+        ("DELETE FROM public.suppliers", ()),
+        ("""INSERT INTO public.suppliers(workshop_id,name,fabric_type,width_cm,price_per_m)
+            VALUES (%s,'test','other',160,100)""", (foreign,)),
+        ("""INSERT INTO public.suppliers(workshop_id,name,fabric_type,width_cm,price_per_m,destination_ref)
+            VALUES (mp_private.owner_workshop(),'test','other',160,100,'bad')""", ()),
+    ]:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with api.transaction(A) as cur:
+                cur.execute(statement, args)
+    with api.transaction(A) as cur:
+        cur.execute("SELECT row_security_active('public.suppliers')")
+        assert cur.fetchone() == (True,)
+        cur.execute("UPDATE public.suppliers SET active=false WHERE workshop_id=%s", (foreign,))
+        assert cur.rowcount == 0
+
+
+def test_concurrent_regular_price_and_expired_request(profile_client, signing, api, urls):
+    keys = [uuid4(), uuid4()]
+
+    def post(i):
+        return profile_client.post(SUPPLIERS, headers=auth(signing, A, keys[i]), json={
+            **OFFER, "fabric_type": ["Drill", " DRILL "][i], "is_regular": True})
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(post, range(2)))
+    assert sorted(r.status_code for r in results) == [201, 409]
+    winner = next(i for i, result in enumerate(results) if result.status_code == 201)
+    key = keys[winner]
+    supplier = results[winner].json()["id"]
+    # Simulasikan berlalunya 24 jam di container uji, tanpa mengubah jam host.
+    before = docker("exec", urls[3], "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
+                    "-U", "postgres", "-d", "mp_local_test", "-c", f"""
+        SELECT destination_ref FROM public.suppliers WHERE id='{supplier}';
+        UPDATE public.request_keys SET created_at=now()-interval '2 days',
+            expires_at=now()-interval '1 day' WHERE key='{key}';
+    """)
+    assert before == "mock"
+    res = profile_client.post(SUPPLIERS, headers=auth(signing, A, key),
+                              json={**OFFER, "fabric_type": "Kanvas"})
+    assert res.status_code == 201 and res.json()["id"] != supplier
+    with api.transaction(A) as cur:
+        cur.execute("SELECT count(*) FROM public.request_keys WHERE key=%s", (str(key),))
+        assert cur.fetchone() == (1,)
+
+
+def test_option_supplier_filter_and_historical_price(urls, api, profile_client, signing, monkeypatch):
+    run = create_run(api, B)
+    monkeypatch.setenv("DATABASE_JOBS_URL", urls[1])
+    with coordinator_database() as jobs, jobs.transaction(run) as cur:
+        cur.execute("UPDATE public.agent_runs SET status='running' WHERE id=%s", (run,))
+        cur.execute("""
+            INSERT INTO public.plan_options(id, workshop_id, order_id, run_id, code, title)
+            SELECT gen_random_uuid(), workshop_id, order_id, id, 'A', 'Opsi A'
+            FROM public.agent_runs WHERE id=%s RETURNING id
+        """, (run,))
+        option = cur.fetchone()[0]
+    path = f"{SUPPLIERS}?option_id={option}"
+    headers = auth(signing, B)
+    assert profile_client.get(path, headers=auth(signing, A)).status_code == 404
+    res = profile_client.get(path, headers=headers)
+    assert res.status_code == 200
+    row, = res.json()["items"]
+    assert row["fabric_type"] == "cotton" and row["width_cm"] == 180
+    updated = profile_client.patch(SUPPLIERS + "/" + row["id"], headers=headers,
+                                   json={"expected_version": row["version"], "price_per_m": 55000})
+    assert updated.status_code == 200
+    new_run = create_run(api, B)
+    with api.transaction(B) as cur:
+        cur.execute("SELECT id, input_snapshot->>'price_per_m' FROM public.agent_runs WHERE id IN (%s,%s)",
+                    (run, new_run))
+        assert dict(cur.fetchall()) == {run: str(row["price_per_m"]), new_run: "55000"}
+
+
+def test_workshop_redis_quotas(urls, redis_url, signing, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", urls[0])
+    monkeypatch.setattr(settings, "redis_url", redis_url)
+    monkeypatch.setattr(settings, "rate_profile_writes", 1)
+    monkeypatch.setattr(settings, "rate_suppliers", 1)
+    with TestClient(app) as client:
+        headers = auth(signing, A, uuid4())
+        assert client.post(SUPPLIERS, headers=headers, json=OFFER).status_code == 201
+        r = client.patch(WORKSHOP, headers=headers, json={"expected_version": 1, "name": "B"})
+        assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+        assert client.get(SUPPLIERS, headers=headers).status_code == 200
+        assert client.get(SUPPLIERS, headers=headers).status_code == 429
+        assert client.get(SUPPLIERS, headers=auth(signing, B)).status_code == 200
