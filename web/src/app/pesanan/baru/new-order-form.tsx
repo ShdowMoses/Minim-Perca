@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { MAX_PHOTO_BYTES, MAX_TEXT_CHARS, ParseOrderError, parseOrder } from "@/lib/api";
+import { MAX_PHOTO_BYTES, MAX_TEXT_CHARS, ParseOrderError, ownerAuth, parseOrder } from "@/lib/api";
 import {
   FABRIC_WIDTH_MAX_CM,
   FABRIC_WIDTH_MIN_CM,
@@ -33,6 +33,60 @@ const card = "rounded-lg border border-neutral-200 bg-white p-4";
 const label = "block text-xs font-medium text-neutral-600";
 const input =
   "mt-1 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none disabled:bg-neutral-50 disabled:text-neutral-500";
+
+function OwnerSession() {
+  const [email, setEmail] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const auth = ownerAuth();
+    if (!auth) return;
+    const { data } = auth.onAuthStateChange((event, session) => {
+      setEmail(session?.user.email ?? null);
+      if (event === "SIGNED_OUT") window.location.reload();
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  async function submit(form: FormData) {
+    const auth = ownerAuth();
+    if (!auth) return setMessage("Login pemilik belum dikonfigurasi.");
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = email
+        ? await auth.signOut({ scope: "local" })
+        : await auth.signInWithPassword({
+            email: String(form.get("email")).trim(),
+            password: String(form.get("password")),
+          });
+      if (error) setMessage(email ? "Gagal keluar." : "Gagal masuk. Periksa email dan kata sandi.");
+    } catch {
+      setMessage("Layanan login belum tersedia.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form action={submit} className={card}>
+      {email ? <span className="mr-3 break-all text-sm">{email}</span> : (
+        <>
+          <h2 className="text-sm font-medium">Masuk sebagai pemilik untuk membaca pesanan</h2>
+          <div className="my-3 grid gap-3 sm:grid-cols-2">
+            <label className={label}>Email<input name="email" type="email" autoComplete="username" className={input} required /></label>
+            <label className={label}>Kata sandi<input name="password" type="password" autoComplete="current-password" className={input} required /></label>
+          </div>
+        </>
+      )}
+      <button disabled={busy} className="rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50">
+        {busy ? "Memproses..." : email ? "Keluar" : "Masuk"}
+      </button>
+      {message && <p role="alert" className="mt-2 text-sm text-red-700">{message}</p>}
+    </form>
+  );
+}
 
 export function NewOrderForm() {
   const router = useRouter();
@@ -99,6 +153,7 @@ export function NewOrderForm() {
   return (
     <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="space-y-4">
+        <OwnerSession />
         <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-800">
           Pesanan dibaca AI, jadi periksa hasilnya. Halaman Rencana masih memakai pesanan contoh.
         </p>

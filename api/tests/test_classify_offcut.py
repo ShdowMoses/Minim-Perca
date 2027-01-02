@@ -2,9 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.main import app
 from app.routers import offcuts
 from app.tools.classify_offcut import UNSURE, ClassifyError, classify_offcut
 
@@ -40,8 +38,8 @@ def test_jawaban_rusak(jawaban):
         classify_offcut(JPG, client=gemini(jawaban))
 
 
-def test_endpoint(monkeypatch):
-    client = TestClient(app)
+def test_endpoint(monkeypatch, owner_client):
+    client = owner_client
     monkeypatch.setattr(offcuts, "classify_offcut",
                         lambda image, weight: classify_offcut(image, weight, client=gemini(BAIK)))
     r = client.post("/offcuts/classify", files={"photo": ("p.jpg", JPG)}, data={"weight_kg": "3"})

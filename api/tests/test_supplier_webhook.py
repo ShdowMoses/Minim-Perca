@@ -1,12 +1,20 @@
 import time
 
+import pytest
+
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.main import app
 from app.tools.supplier_webhook import sign, signed_headers
 
 client = TestClient(app)
 BODY = b'{"id": "po-1", "meters": 79}'
+
+
+@pytest.fixture(autouse=True)
+def enable_local_mock(monkeypatch):
+    monkeypatch.setattr(settings, "agent_local_demo", True)
 
 
 def kirim(body, headers):
@@ -25,3 +33,4 @@ def test_kiriman_palsu_ditolak():
     assert kirim(BODY.replace(b"79", b"790"), sah).status_code == 401  # isi diubah
     assert kirim(BODY, {**sah, "X-Timestamp": lama, "X-Signature": sign(BODY, lama)}).status_code == 401
     assert kirim(BODY, {**sah, "X-Timestamp": "besok"}).status_code == 401
+    assert kirim(BODY, {**sah, "X-Timestamp": "9" * 5000}).status_code == 401

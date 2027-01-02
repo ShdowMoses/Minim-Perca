@@ -23,3 +23,7 @@ node_modules/
 # local file 
 /work/
 api/hasil_export/
+
+# Supabase CLI
+supabase/.temp/
+supabase/tasks.md

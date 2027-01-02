@@ -2,16 +2,17 @@ import json
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from uuid import uuid4
+
+from app.auth.dependencies import Owner
 from langchain_core.messages import AIMessage
 from sqlalchemy import select, text, update
 
 from app.agent import graph, runner, tools
 from app.db import approvals, purchasing
-from app.main import app
 from app.tools import nesting_queue, purchase_order, supplier_webhook
 
-client = TestClient(app)
+TEST_OWNER = Owner(uuid4(), uuid4())
 # Lacoste tidak ada di tabel pemasok, jadi agen selesai setelah marker terkunci.
 ORDER = {"template_id": "kaos", "fabric_type": "Lacoste", "fabric_width_cm": 180,
          "needed_by": "2030-02-15", "size_qty": {"S": 30, "M": 45, "L": 40, "XL": 10}}
@@ -92,7 +93,10 @@ def mulai_ulang():
 
 
 @pytest.fixture(autouse=True)
-def lingkungan(monkeypatch, tmp_path):
+def lingkungan(monkeypatch, tmp_path, owner_client):
+    global client
+    client = owner_client
+    monkeypatch.setattr(approvals.settings, "agent_local_demo", True)
     monkeypatch.setattr(approvals.settings, "agent_database_url", "")
     monkeypatch.setattr(approvals, "SQLITE_FILE", tmp_path / "agent.db")
     monkeypatch.setattr(tools, "POLL_S", 0.01)
@@ -134,7 +138,8 @@ def tunggu(run_id, *status):
 
 
 def mulai(**order):
-    r = client.post("/agent/runs", json={"order": {**ORDER, **order}})
+    # Harga masukan pemilik diperlukan untuk kain tanpa pemasok langganan.
+    r = client.post("/agent/runs", json={"order": {**ORDER, **order}, "params": {"price_per_m": 45000}})
     assert r.status_code == 202, r.text
     return r.json()["run_id"]
 
@@ -205,13 +210,14 @@ def test_llm_tidak_bisa_melewati_gerbang(monkeypatch, args):
 
 
 def test_penjaga_menolak_persetujuan_tidak_sah():
+    approvals.register_run("run1", TEST_OWNER)
     approvals.create_batch("run1", "b1", "marker", {"A": "h1", "B": "h2"}, "x")
     a, b = approvals.get_batch("b1")
     sah = (a.id, "run1", "marker", "A", "h1", "call-1")
     assert approvals.consume("palsu", *sah[1:]) == "NOT_FOUND"
     assert approvals.consume(*sah) == "NOT_APPROVED"
-    approvals.decide(a.id, True, "pemilik")
-    assert approvals.consume(a.id, "run2", "marker", "A", "h1", "call-1") == "WRONG_TARGET"
+    approvals.decide(a.id, True, TEST_OWNER)
+    assert approvals.consume(a.id, "run2", "marker", "A", "h1", "call-1") == "NOT_FOUND"
     assert approvals.consume(a.id, "run1", "po", "A", "h1", "call-1") == "WRONG_TARGET"
     assert approvals.consume(a.id, "run1", "marker", "B", "h1", "call-1") == "WRONG_TARGET"
     assert approvals.consume(b.id, "run1", "marker", "B", "h2", "call-1") == "NOT_APPROVED"  # opsi yang tidak dipilih
@@ -219,14 +225,15 @@ def test_penjaga_menolak_persetujuan_tidak_sah():
     assert approvals.consume(*sah) is None  # panggilan yang sama diulang setelah koneksi putus
     assert approvals.consume(*sah[:-1], "call-2") == "ALREADY_USED"
     with pytest.raises(approvals.AlreadyDecided):
-        approvals.decide(b.id, True, "pemilik")
+        approvals.decide(b.id, True, TEST_OWNER)
     assert [e for e, _ in audit()].count("APPROVAL_REQUIRED") == 7
 
 
 def test_isi_berubah_membatalkan_persetujuan():
+    approvals.register_run("run1", TEST_OWNER)
     approvals.create_batch("run1", "b1", "marker", {"A": "h1"}, "x")
     a = approvals.get_batch("b1")[0]
-    approvals.decide(a.id, True, "pemilik")
+    approvals.decide(a.id, True, TEST_OWNER)
     assert approvals.consume(a.id, "run1", "marker", "A", "h-baru", "call-1") == "PAYLOAD_CHANGED"
     assert approvals.consume(a.id, "run1", "marker", "A", "h1", "call-1") == "NOT_APPROVED"  # tetap batal
 
@@ -241,7 +248,9 @@ def test_lanjut_setelah_server_restart(monkeypatch):
     run = tunggu(mulai(), "waiting_approval")
     mulai_ulang()
     run = tunggu(run["run_id"], "waiting_approval")
-    approvals.decide(run["options"][0]["approval"]["approval_id"], True, "pemilik")
+    with monkeypatch.context() as m:
+        m.setattr(runner, "_launch", lambda *_: None)
+        assert putuskan(run, "A").status_code == 202
     mulai_ulang()  # server mati tepat setelah tombol ditekan
     assert tunggu(run["run_id"], "done")["locked"]
 
@@ -449,3 +458,39 @@ def test_draf_po_ditolak(ubah):
 def test_harga_rencana_ikut_pemasok_langganan(monkeypatch):
     pakai(monkeypatch, SUSUN, minta("v1-A"))
     assert tunggu(mulai(fabric_type="Katun drill"), "waiting_approval")["params"]["price_per_m"] == 42000
+
+
+def test_owner_and_workshop_checked_for_every_action(monkeypatch, signing):
+    pakai(monkeypatch, SUSUN, minta("v1-A"), kunci, "ok")
+    run_id = mulai()
+    run = tunggu(run_id, "waiting_approval")
+    approval_id = run["options"][0]["approval"]["approval_id"]
+    marker_id = run["options"][0]["lays"][0]["marker"]["marker_id"]
+    db = client.app.state.db
+    profile = db.cursor.fetchone.return_value
+    auth = client.headers["Authorization"]
+    for other in ("user", "workshop", "inactive"):
+        client.headers["Authorization"] = "Bearer " + signing.sign(uuid4()) if other == "user" else auth
+        db.cursor.fetchone.return_value = {"user": profile, "workshop": ("owner", uuid4()), "inactive": None}[other]
+        denied = 403 if other == "inactive" else 404
+        assert client.get(f"/agent/runs/{run_id}").status_code == denied
+        assert client.get(f"/agent/runs/{run_id}/markers/{marker_id}").status_code == denied
+        assert client.post(f"/agent/runs/{run_id}/retry").status_code == denied
+        assert putuskan(run, "A").status_code == denied
+    db.cursor.fetchone.return_value = profile
+    assert putuskan(run, "A").status_code == 202
+    assert tunggu(run_id, "done")["locked"]
+    with approvals.session() as s:
+        binding = s.get(approvals.RunOwner, run_id)
+        assert binding.workshop == str(profile[1])
+        assert s.get(approvals.Approval, approval_id).decided_by == binding.subject
+
+
+def test_no_silent_price_or_total_fallback(monkeypatch):
+    pakai(monkeypatch)
+    r = client.post("/agent/runs", json={"order": ORDER})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "PRICE_REQUIRED"
+    r = client.post("/agent/runs", json={"order": {**ORDER, "stated_total": 124}})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "TOTAL_CONFIRM_REQUIRED"
+    with approvals.session() as s:
+        assert s.scalar(select(approvals.RunOwner)) is None

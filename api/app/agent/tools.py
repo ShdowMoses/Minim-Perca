@@ -159,6 +159,8 @@ def _plan(state, args: PlanArgs):
 
 
 def _nest(state, args: NestArgs):
+    if not settings.local_agent_enabled():
+        raise ToolError("Nesting produksi wajib melalui outbox")
     options, order, params = _options(state), state["order"], state["params"]
     chosen = [o for o in options if not args.option_ids or o["id"] in args.option_ids]
     if not chosen:

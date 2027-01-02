@@ -27,7 +27,7 @@ def signed_headers(body: bytes, po_id: str) -> dict[str, str]:
 
 def is_valid(body: bytes, timestamp: str, signature: str) -> bool:
     """Tanda tangan cocok dan belum kedaluwarsa, supaya kiriman lama tidak bisa diputar ulang."""
-    if not timestamp.isascii() or not timestamp.isdigit() or abs(time.time() - int(timestamp)) > MAX_AGE_S:
+    if len(timestamp) > 12 or not timestamp.isascii() or not timestamp.isdigit() or abs(time.time() - int(timestamp)) > MAX_AGE_S:
         return False
     return hmac.compare_digest(sign(body, timestamp).encode(), signature.encode())
 

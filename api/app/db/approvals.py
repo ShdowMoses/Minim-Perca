@@ -13,6 +13,7 @@ from threading import Lock
 from sqlalchemy import DateTime, String, Text, case, create_engine, inspect, select, text, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
+from app.auth.dependencies import Owner
 from app.config import settings
 
 SQLITE_FILE = Path(__file__).resolve().parents[2] / "agent.db"
@@ -32,6 +33,31 @@ def once(fn):
 
 class Base(DeclarativeBase):
     pass
+
+
+class RunOwner(Base):
+    """Ikatan permanen per run, terpisah dari input klien dan state LLM."""
+    __tablename__ = "run_owners"
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(36))
+    workshop: Mapped[str] = mapped_column(String(36))
+
+
+def register_run(run_id: str, owner: Owner) -> None:
+    with session() as s, s.begin():
+        s.add(RunOwner(run_id=run_id, subject=str(owner.subject), workshop=str(owner.workshop)))
+
+
+def _owned(owner: Owner):
+    return select(RunOwner.run_id).where(
+        RunOwner.subject == str(owner.subject), RunOwner.workshop == str(owner.workshop))
+
+
+def require_run(run_id: str, owner: Owner) -> None:
+    with session() as s:
+        if not s.scalar(_owned(owner).where(RunOwner.run_id == run_id)):
+            raise NotFound("Run tidak ditemukan")
 
 
 class Approval(Base):
@@ -75,12 +101,9 @@ class AlreadyDecided(Exception):
 
 @once
 def _engine():
-    url = settings.agent_database_url
-    if url:
-        url = "postgresql+psycopg://" + url.split("://", 1)[1]
-        engine = create_engine(url, pool_pre_ping=True, pool_size=3)
-    else:
-        engine = create_engine(f"sqlite:///{SQLITE_FILE}", connect_args={"timeout": 15})
+    if not settings.local_agent_enabled():
+        raise RuntimeError("Penyimpanan demo tidak aktif")
+    engine = create_engine(f"sqlite:///{SQLITE_FILE}", connect_args={"timeout": 15})
     Base.metadata.create_all(engine)
     # create_all tidak menambah kolom ke tabel yang sudah terlanjur ada.
     if "consumed_call" not in {c["name"] for c in inspect(engine).get_columns("approvals")}:
@@ -148,19 +171,22 @@ def rejected_targets(run_id: str) -> set[str]:
                              .where(Approval.run_id == run_id, Approval.status == "rejected")))
 
 
-def decide(approval_id: str, approve: bool, actor: str, note: str | None = None) -> Approval:
+def decide(approval_id: str, approve: bool, owner: Owner, note: str | None = None) -> Approval:
     """Setujui atau tolak satu opsi. Opsi lain dalam permintaan yang sama otomatis gugur.
 
     Satu UPDATE untuk seluruh batch, jadi dua klik bersamaan hanya dimenangkan satu.
     """
+    actor = str(owner.subject)
     status = "approved" if approve else "rejected"
     with session() as s, s.begin():
-        row = s.get(Approval, approval_id)
+        row = s.scalar(select(Approval).where(
+            Approval.id == approval_id, Approval.run_id.in_(_owned(owner))))
         if row is None:
             raise NotFound("Persetujuan tidak ditemukan")
         changed = s.execute(
             update(Approval)
-            .where(Approval.batch_id == row.batch_id, Approval.status == "pending")
+            .where(Approval.run_id == row.run_id, Approval.batch_id == row.batch_id,
+                   Approval.status == "pending")
             .values(status=case((Approval.id == approval_id, status), else_="superseded"),
                     decided_by=actor, decided_at=now(), note=note)
             .execution_options(synchronize_session=False)
@@ -182,7 +208,9 @@ def consume(approval_id: str, run_id: str, kind: str, target_id: str, digest: st
         row = s.get(Approval, approval_id)
         if row is None:
             reason = "NOT_FOUND"
-        elif (row.run_id, row.kind, row.target_id) != (run_id, kind, target_id):
+        elif row.run_id != run_id:
+            reason = "NOT_FOUND"
+        elif (row.kind, row.target_id) != (kind, target_id):
             reason = "WRONG_TARGET"
         elif row.consumed_at and row.consumed_call != call_id:
             reason = "ALREADY_USED"

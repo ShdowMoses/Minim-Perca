@@ -15,18 +15,22 @@ from redis.exceptions import RedisError
 
 from app.agent.graph import first_input, get_graph, get_llm, pending_calls
 from app.agent.tools import TOOLS, NestingUnavailable
+from app.auth.dependencies import Owner
 from app.db import approvals, purchasing
 from app.tools import nesting_queue
 from app.tools.purchase_order import SupplierUnavailable
 
 log = logging.getLogger(__name__)
-MAX_ACTIVE = 4  # batas run bersamaan, karena endpoint belum memakai login
+MAX_ACTIVE = 4  # batas run bersamaan per proses
 GATE = {"marker": ("G1", "lock_marker"), "po": ("G2", "send_purchase_order")}
-DEFAULT_PRICE_PER_M = 45_000  # contoh untuk demo, dipakai kalau kainnya tidak ada di tabel pemasok
 
 _lock = threading.Lock()
 _active: set[str] = set()
 _errors: dict[str, str] = {}
+
+
+class PriceRequired(Exception):
+    pass
 
 
 class Busy(Exception):
@@ -55,30 +59,41 @@ def _work(run_id: str, payload) -> None:
     try:
         get_graph().invoke(payload, _config(run_id))
     except Exception as e:
-        log.exception("Run %s gagal", run_id)
+        log.error("Run %s gagal (%s)", run_id, type(e).__name__)
         _errors[run_id] = _explain(e)
     finally:
         with _lock:
             _active.discard(run_id)
 
 
-def _launch(run_id: str, payload) -> None:
+def _launch(run_id: str, payload, *, automatic: bool = False, owner: Owner | None = None) -> None:
     with _lock:
-        if run_id in _active:
+        # Polling bisa membaca snapshot tepat sebelum thread gagal.
+        # Hanya retry eksplisit yang boleh menghapus kegagalan tersebut.
+        if run_id in _active or (automatic and run_id in _errors):
             return  # sedang berjalan; kalau masih perlu, dilanjutkan lewat get_run
         if len(_active) >= MAX_ACTIVE:
             raise Busy("Agen sedang mengerjakan pesanan lain. Coba lagi sebentar")
         _active.add(run_id)
         _errors.pop(run_id, None)
-    threading.Thread(target=_work, args=(run_id, payload), daemon=True).start()
+    try:
+        if owner is not None:
+            approvals.register_run(run_id, owner)
+        threading.Thread(target=_work, args=(run_id, payload), daemon=True).start()
+    except Exception:
+        with _lock:
+            _active.discard(run_id)
+        raise
 
 
-def start(order: dict, params: dict) -> str:
+def start(order: dict, params: dict, owner: Owner) -> str:
     get_llm()  # gagal cepat kalau kunci Gemini belum diisi
     suppliers = purchasing.find_suppliers(order["fabric_type"], order["fabric_width_cm"])
-    price = params["price_per_m"] or (suppliers[0]["price_per_m"] if suppliers else DEFAULT_PRICE_PER_M)
+    price = suppliers[0]["price_per_m"] if suppliers else params["price_per_m"]
+    if price is None:
+        raise PriceRequired
     run_id = str(uuid.uuid4())
-    _launch(run_id, first_input(order, {**params, "price_per_m": price}))
+    _launch(run_id, first_input(order, {**params, "price_per_m": price}), owner=owner)
     return run_id
 
 
@@ -89,8 +104,8 @@ def _snapshot(run_id: str):
     return snap
 
 
-def decide(approval_id: str, approve: bool, note: str | None, actor: str) -> str:
-    row = approvals.decide(approval_id, approve, actor, note)
+def decide(approval_id: str, approve: bool, note: str | None, owner: Owner) -> str:
+    row = approvals.decide(approval_id, approve, owner, note)
     try:
         _launch(row.run_id, Command(resume=True))
     except Busy:
@@ -98,10 +113,10 @@ def decide(approval_id: str, approve: bool, note: str | None, actor: str) -> str
     return row.run_id
 
 
-def retry(run_id: str) -> None:
+def retry(run_id: str, *, automatic: bool = False) -> None:
     snap = _snapshot(run_id)
     if snap.next:
-        _launch(run_id, Command(resume=True) if snap.interrupts else None)
+        _launch(run_id, Command(resume=True) if snap.interrupts else None, automatic=automatic)
 
 
 def get_marker(run_id: str, marker_id: str) -> dict:
@@ -139,7 +154,8 @@ def get_run(run_id: str) -> dict:
     elif snap.next or run_id in _active:
         status = "running"
         try:
-            retry(run_id)  # tidak berefek kalau sedang berjalan
+            if run_id not in _active:
+                retry(run_id, automatic=True)
         except Busy:
             pass
     else:

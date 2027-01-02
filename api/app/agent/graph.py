@@ -192,19 +192,12 @@ def route(state: State) -> str:
 
 
 def _checkpointer():
-    if settings.agent_database_url:
-        from langgraph.checkpoint.postgres import PostgresSaver
-        from psycopg.rows import dict_row
-        from psycopg_pool import ConnectionPool
+    from langgraph.checkpoint.sqlite import SqliteSaver
 
-        pool = ConnectionPool(settings.agent_database_url, min_size=1, max_size=4, open=True,
-                              check=ConnectionPool.check_connection,
-                              kwargs={"autocommit": True, "prepare_threshold": None, "row_factory": dict_row})
-        saver = PostgresSaver(pool)
-    else:
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        saver = SqliteSaver(sqlite3.connect(approvals.SQLITE_FILE, check_same_thread=False, timeout=15))
+    # setup() hanya untuk SQLite demo, tanpa kredensial database aplikasi.
+    if not settings.local_agent_enabled():
+        raise RuntimeError("Checkpoint demo tidak aktif")
+    saver = SqliteSaver(sqlite3.connect(approvals.SQLITE_FILE, check_same_thread=False, timeout=15))
     saver.setup()
     return saver
 

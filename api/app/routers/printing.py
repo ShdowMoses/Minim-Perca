@@ -5,6 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 
+from app.config import settings
 from app.db import purchasing
 from app.db.approvals import NotFound
 from app.tools.marker_export import export_dxf, export_pdf, export_svg
@@ -30,10 +31,13 @@ def _render(token: str, ext: str, paper: str) -> tuple[str, bytes]:
 def print_marker(token: str, ext: Literal["pdf", "svg", "dxf"],
                  paper: Literal["A4", "A3", "A0"] = "A4") -> Response:
     """Unduh marker skala 1:1. paper hanya berlaku untuk PDF; A0 untuk plotter."""
+    if not settings.local_agent_enabled():
+        raise HTTPException(404, "Tautan cetak tidak ditemukan")
     try:
         name, data = _render(token, ext, paper if ext == "pdf" else "A4")
     except NotFound:
         raise HTTPException(404, "Tautan cetak tidak ditemukan. Marker harus disetujui dulu")
     kind = "attachment" if ext == "dxf" else "inline"
     return Response(data, media_type=MEDIA[ext],
-                    headers={"Content-Disposition": f'{kind}; filename="{name}.{ext}"'})
+                    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                             "Content-Disposition": f'{kind}; filename="{name}.{ext}"'})
